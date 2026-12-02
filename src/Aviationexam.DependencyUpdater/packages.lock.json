@@ -97,8 +97,8 @@
       },
       "Corvus.Json.JsonReference": {
         "type": "Transitive",
-        "resolved": "5.8.12",
-        "contentHash": "tMHE6A3LVmDrQmibx6NwQt5Z9SGrxDq2cNUIJXtwIbquA+S2+9xzH3QSxwcOagDsSzlm1Dfd3rIaCTFgH4+y+A==",
+        "resolved": "5.8.13",
+        "contentHash": "plExQ3uWR63FB057PS9GWzZVQidSdccEX/rjrhY/2srF4g8BTGA/tN5Y5vsaeCNQwqYKQzTHNp3ZZfuiOYZ32w==",
         "dependencies": {
           "Corvus.HighPerformance": "1.0.4"
         }
@@ -548,7 +548,7 @@
         "type": "Project",
         "dependencies": {
           "Aviationexam.DependencyUpdater.Interfaces": "[1.0.0, )",
-          "Corvus.Json.ExtendedTypes": "[5.8.12, )",
+          "Corvus.Json.ExtendedTypes": "[5.8.13, )",
           "Corvus.Json.SourceGenerator": "[5.8.12, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
           "Yaml2JsonNode": "[3.1.0, )",
@@ -646,11 +646,11 @@
       },
       "Corvus.Json.ExtendedTypes": {
         "type": "CentralTransitive",
-        "requested": "[5.8.12, )",
-        "resolved": "5.8.12",
-        "contentHash": "6V6FGm1cINAAkf5VpDENucoDI+Ue5kkd1XGqOwTBKl/sUlFcIZ8ONoU852GFUv4/dJ3OX2LJn6ZF48PS5wcqXQ==",
+        "requested": "[5.8.13, )",
+        "resolved": "5.8.13",
+        "contentHash": "NfB8xa1UwSOY2GfzIw1OMx1rzdFqSZx9ZjI9UPpH4zGSP5E5cEPdE1y+lbH6wFx/sQh39h4WSCP5eU4gAQzudA==",
         "dependencies": {
-          "Corvus.Json.JsonReference": "5.8.12",
+          "Corvus.Json.JsonReference": "5.8.13",
           "Corvus.Regex.Ecma262": "1.0.15",
           "Corvus.UriTemplates": "2.3.2",
           "NodaTime": "3.3.1"
