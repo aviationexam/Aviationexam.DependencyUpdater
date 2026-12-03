@@ -16,9 +16,9 @@
       },
       "Corvus.Json.SourceGenerator": {
         "type": "Direct",
-        "requested": "[5.8.12, )",
-        "resolved": "5.8.12",
-        "contentHash": "JMjQYcAfShAwlg3Wk6mpC+VzytkKJddGz9ZZC9rL4haWNFTDJRJBaHPtnmUdioS8Rj9vJPEphEJfWYPPraY0Gw=="
+        "requested": "[5.8.13, )",
+        "resolved": "5.8.13",
+        "contentHash": "75UuN7PGHkTR5BrbzeO0T1jJPYdE9O8yU37aOXGS7z3VPdBYb4skPvtINNJd1qLgXAdlq2FwTk2llTYIGw2qYg=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
@@ -129,9 +129,9 @@
       },
       "Corvus.Json.SourceGenerator": {
         "type": "Direct",
-        "requested": "[5.8.12, )",
-        "resolved": "5.8.12",
-        "contentHash": "JMjQYcAfShAwlg3Wk6mpC+VzytkKJddGz9ZZC9rL4haWNFTDJRJBaHPtnmUdioS8Rj9vJPEphEJfWYPPraY0Gw=="
+        "requested": "[5.8.13, )",
+        "resolved": "5.8.13",
+        "contentHash": "75UuN7PGHkTR5BrbzeO0T1jJPYdE9O8yU37aOXGS7z3VPdBYb4skPvtINNJd1qLgXAdlq2FwTk2llTYIGw2qYg=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
