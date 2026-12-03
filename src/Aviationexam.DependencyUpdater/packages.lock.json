@@ -549,7 +549,7 @@
         "dependencies": {
           "Aviationexam.DependencyUpdater.Interfaces": "[1.0.0, )",
           "Corvus.Json.ExtendedTypes": "[5.8.13, )",
-          "Corvus.Json.SourceGenerator": "[5.8.12, )",
+          "Corvus.Json.SourceGenerator": "[5.8.13, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
           "Yaml2JsonNode": "[3.1.0, )",
           "YamlDotNet": "[18.1.0, )"
@@ -658,9 +658,9 @@
       },
       "Corvus.Json.SourceGenerator": {
         "type": "CentralTransitive",
-        "requested": "[5.8.12, )",
-        "resolved": "5.8.12",
-        "contentHash": "JMjQYcAfShAwlg3Wk6mpC+VzytkKJddGz9ZZC9rL4haWNFTDJRJBaHPtnmUdioS8Rj9vJPEphEJfWYPPraY0Gw=="
+        "requested": "[5.8.13, )",
+        "resolved": "5.8.13",
+        "contentHash": "75UuN7PGHkTR5BrbzeO0T1jJPYdE9O8yU37aOXGS7z3VPdBYb4skPvtINNJd1qLgXAdlq2FwTk2llTYIGw2qYg=="
       },
       "Corvus.UriTemplates": {
         "type": "CentralTransitive",
