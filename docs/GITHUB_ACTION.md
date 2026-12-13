@@ -139,7 +139,7 @@ All inputs are optional and have sensible defaults:
 | `reset-cache`                      | Clear dependency cache before processing                                             | `false`                               | No       |
 | `owner`                            | GitHub repository owner                                                              | `${{ github.repository_owner }}`      | No       |
 | `repository`                       | GitHub repository name                                                               | `${{ github.event.repository.name }}` | No       |
-| `dotnet-version`                   | .NET SDK version to use (use `skip` to skip .NET setup)                              | `10.0.x`                              | No       |
+| `dotnet-version`                   | .NET SDK versions to use, one per line (use `skip` to skip .NET setup)               | `10.0.x` and `11.0.x`                 | No       |
 | `tool-version`                     | Tool version to install (`latest` or specific version like `0.4.0`)                  | `latest`                              | No       |
 | `authentication-proxy-address`     | HTTP(S) proxy address for PR creation to enable CI triggers (set to `''` to disable) | (proxy enabled by default)            | No       |
 
@@ -147,6 +147,7 @@ All inputs are optional and have sensible defaults:
 
 - Configuration files are automatically discovered. No need to specify the path.
 - The `tool-version` defaults to `latest` which installs the newest stable release. You can pin to a specific version (e.g., `0.4.0`) for reproducibility.
+- The SDK sets implicit package versions, such as `Microsoft.NET.ILLink.Tasks`, in `packages.lock.json`. Install the same SDKs as your CI, or the locked restore in CI fails with `NU1004`.
 
 ### GitHub Token and CI Triggers
 
