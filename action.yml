@@ -33,9 +33,12 @@ inputs:
     default: ${{ github.event.repository.name }}
   
   dotnet-version:
-    description: '.NET SDK version to use (use "skip" to skip .NET setup if already installed)'
+    description: '.NET SDK versions to use, one per line (use "skip" to skip .NET setup if already installed)'
     required: false
-    default: '10.0.x'
+    # The tool runs on .NET 10. The newest SDK sets the implicit package versions it writes to packages.lock.json.
+    default: |
+      10.0.x
+      11.0.x
   
   tool-version:
     description: 'Version of Aviationexam.DependencyUpdater tool to install (use "latest" for latest stable version, or specify version like "0.4.0")'
