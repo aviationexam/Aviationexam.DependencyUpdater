@@ -672,15 +672,23 @@ public sealed class GitSourceVersioningWorkspace(
                 }
 
                 string? pushError = null;
-                _worktreeRepository.Network.Push(
-                    remote: _worktreeRepository.Network.Remotes[GitConstants.DefaultRemote],
-                    pushRefSpec: isFastForward ? $"{canonicalName}:{canonicalName}" : $"+{canonicalName}:{canonicalName}",
-                    pushOptions: new PushOptions
-                    {
-                        CredentialsProvider = (_, _, _) => gitCredentials.ToGitCredentials(),
-                        OnPushStatusError = error => pushError = error.Message,
-                    }
-                );
+                try
+                {
+                    _worktreeRepository.Network.Push(
+                        remote: _worktreeRepository.Network.Remotes[GitConstants.DefaultRemote],
+                        pushRefSpec: isFastForward ? $"{canonicalName}:{canonicalName}" : $"+{canonicalName}:{canonicalName}",
+                        pushOptions: new PushOptions
+                        {
+                            CredentialsProvider = (_, _, _) => gitCredentials.ToGitCredentials(),
+                            OnPushStatusError = error => pushError = error.Message,
+                        }
+                    );
+                }
+                catch (NonFastForwardException exception)
+                {
+                    // The remote branch moved after the tip check; the next attempt integrates it
+                    pushError = exception.Message;
+                }
 
                 if (pushError is null)
                 {
