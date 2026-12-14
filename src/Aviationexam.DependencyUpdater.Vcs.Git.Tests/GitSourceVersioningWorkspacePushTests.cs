@@ -96,6 +96,34 @@ public class GitSourceVersioningWorkspacePushTests
     }
 
     [Fact]
+    public void Push_RemoteMovedBetweenTipCheckAndPush_RetriesWithoutOverwriting()
+    {
+        // Arrange
+        using var root = new TemporaryDirectoryProvider(NullLogger.Instance);
+        var fixture = RepositoryFixture.Create(root.TemporaryDirectory);
+
+        fixture.PushToUpdaterBranch(UpdaterName, UpdaterEmail, "a.txt", "a-updater", "Updates a");
+
+        using var sourceVersioning = fixture.CreateSourceVersioning();
+        using var workspace = CreateWorkspace(sourceVersioning, root);
+
+        workspace.TryPullRebase(SourceBranch, UpdaterName, UpdaterEmail);
+        File.WriteAllText(Path.Join(workspace.GetWorkspaceDirectory(), "lock.json"), "lock");
+        workspace.CommitChanges("Update package.lock.json", UpdaterName, UpdaterEmail);
+
+        // The tip check reads the fetch URL and the push goes to a push URL where the branch moved,
+        // as when someone pushes between the tip check and the push
+        var pushRemote = fixture.CreatePushRemoteWithCommit("Human", "human@example.com", "c.txt", "c-human", "Human change");
+
+        // Act
+        var pushed = workspace.Push(SourceBranch);
+
+        // Assert
+        Assert.False(pushed);
+        Assert.Equal(["Human change", "Updates a", "Initial commit"], fixture.Log(pushRemote, UpdaterBranch));
+    }
+
+    [Fact]
     public void Push_RemoteMovedWithConflictingCommit_ForcePushesLocalCommitsWithCommitsThatApply()
     {
         // Arrange
@@ -214,7 +242,28 @@ public class GitSourceVersioningWorkspacePushTests
             return GitCli.Run(HumanWorkingCopy, "rev-parse", "HEAD").Trim();
         }
 
-        public string[] RemoteLog(string branch) => GitCli.Run(Remote, "log", "--format=%s", branch)
+        /// <summary>
+        /// Mirrors the remote, adds a commit to the updater branch of the mirror and sets the mirror as the push URL of the updater clone.
+        /// </summary>
+        public string CreatePushRemoteWithCommit(string authorName, string authorEmail, string file, string content, string message)
+        {
+            var pushRemote = Path.Join(Path.GetDirectoryName(Remote)!, "push-remote.git");
+
+            GitCli.Run(HumanWorkingCopy, "clone", "-q", "--mirror", Remote, pushRemote);
+            GitCli.Run(HumanWorkingCopy, "fetch", "-q", "origin");
+            GitCli.Run(HumanWorkingCopy, "checkout", "-q", "-B", UpdaterBranch, $"origin/{UpdaterBranch}");
+            File.WriteAllText(Path.Join(HumanWorkingCopy, file), content);
+            GitCli.Run(HumanWorkingCopy, "add", ".");
+            GitCli.RunAs(HumanWorkingCopy, authorName, authorEmail, "commit", "-q", "-m", message);
+            GitCli.Run(HumanWorkingCopy, "push", "-q", pushRemote, $"HEAD:{UpdaterBranch}");
+            GitCli.Run(UpdaterClone, "config", "remote.origin.pushurl", pushRemote);
+
+            return pushRemote;
+        }
+
+        public string[] RemoteLog(string branch) => Log(Remote, branch);
+
+        public string[] Log(string repository, string branch) => GitCli.Run(repository, "log", "--format=%s", branch)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
         public string RemoteAuthor(string revision) => GitCli.Run(Remote, "log", "-1", "--format=%an <%ae>", revision).Trim();
