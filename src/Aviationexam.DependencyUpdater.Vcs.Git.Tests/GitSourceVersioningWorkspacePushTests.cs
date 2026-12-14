@@ -111,16 +111,98 @@ public class GitSourceVersioningWorkspacePushTests
         File.WriteAllText(Path.Join(workspace.GetWorkspaceDirectory(), "lock.json"), "lock");
         workspace.CommitChanges("Update package.lock.json", UpdaterName, UpdaterEmail);
 
-        // The tip check reads the fetch URL and the push goes to a push URL where the branch moved,
-        // as when someone pushes between the tip check and the push
-        var pushRemote = fixture.CreatePushRemoteWithCommit("Human", "human@example.com", "c.txt", "c-human", "Human change");
+        // The push sees a moved branch while the tip check does not, as when someone pushes between the tip check and the push
+        fixture.SetPushUrlToRemoteWithCommit("Human", "human@example.com", "c.txt", "c-human", "Human change");
 
         // Act
         var pushed = workspace.Push(SourceBranch);
 
         // Assert
         Assert.False(pushed);
-        Assert.Equal(["Human change", "Updates a", "Initial commit"], fixture.Log(pushRemote, UpdaterBranch));
+        Assert.Equal(["Updates a", "Initial commit"], fixture.RemoteLog(UpdaterBranch));
+    }
+
+    [Fact]
+    public void Push_ForcedPushAfterRemoteMovedBetweenTipCheckAndPush_DoesNotOverwrite()
+    {
+        // Arrange
+        using var root = new TemporaryDirectoryProvider(NullLogger.Instance);
+        var fixture = RepositoryFixture.Create(root.TemporaryDirectory);
+
+        fixture.PushToUpdaterBranch(UpdaterName, UpdaterEmail, "a.txt", "a-updater", "Updates a");
+        fixture.PushToSourceBranch("d.txt", "d-develop", "Develop change");
+
+        using var sourceVersioning = fixture.CreateSourceVersioning();
+        using var workspace = CreateWorkspace(sourceVersioning, root);
+
+        // The rebase onto the moved source branch makes the push a forced one
+        workspace.TryPullRebase(SourceBranch, UpdaterName, UpdaterEmail);
+        File.WriteAllText(Path.Join(workspace.GetWorkspaceDirectory(), "lock.json"), "lock");
+        workspace.CommitChanges("Update package.lock.json", UpdaterName, UpdaterEmail);
+
+        fixture.SetPushUrlToRemoteWithCommit("Human", "human@example.com", "c.txt", "c-human", "Human change");
+
+        // Act
+        var pushed = workspace.Push(SourceBranch);
+
+        // Assert
+        Assert.False(pushed);
+        Assert.Equal(["Updates a", "Initial commit"], fixture.RemoteLog(UpdaterBranch));
+    }
+
+    [Fact]
+    public void Push_TryPullRebaseSkippedOnDirtyWorkdir_KeepsRemoteCommits()
+    {
+        // Arrange
+        using var root = new TemporaryDirectoryProvider(NullLogger.Instance);
+        var fixture = RepositoryFixture.Create(root.TemporaryDirectory);
+
+        fixture.PushToUpdaterBranch(UpdaterName, UpdaterEmail, "a.txt", "a-updater", "Updates a");
+        fixture.PushToUpdaterBranch("Human", "human@example.com", "c.txt", "c-human", "Human change");
+        fixture.FetchUpdaterClone();
+
+        using var sourceVersioning = fixture.CreateSourceVersioning();
+        using var workspace = CreateWorkspace(sourceVersioning, root);
+
+        File.WriteAllText(Path.Join(workspace.GetWorkspaceDirectory(), "b.txt"), "b-updater");
+
+        // Act
+        workspace.TryPullRebase(SourceBranch, UpdaterName, UpdaterEmail);
+        workspace.CommitChanges("Updates b", UpdaterName, UpdaterEmail);
+        var pushed = workspace.Push(SourceBranch);
+
+        // Assert
+        Assert.True(pushed);
+        Assert.Equal(["Updates b", "Human change", "Updates a", "Initial commit"], fixture.RemoteLog(UpdaterBranch));
+    }
+
+    [Fact]
+    public void Push_RemoteMergedSourceBranchAndConflicts_DoesNotCopySourceBranchCommits()
+    {
+        // Arrange
+        using var root = new TemporaryDirectoryProvider(NullLogger.Instance);
+        var fixture = RepositoryFixture.Create(root.TemporaryDirectory);
+
+        fixture.PushToUpdaterBranch(UpdaterName, UpdaterEmail, "a.txt", "a-updater", "Updates a");
+
+        using var sourceVersioning = fixture.CreateSourceVersioning();
+        using var workspace = CreateWorkspace(sourceVersioning, root);
+
+        workspace.TryPullRebase(SourceBranch, UpdaterName, UpdaterEmail);
+        File.WriteAllText(Path.Join(workspace.GetWorkspaceDirectory(), "a.txt"), "a-updater-2");
+        workspace.CommitChanges("Updates a again", UpdaterName, UpdaterEmail);
+
+        // During the run, someone merges the source branch into the updater branch and pushes a conflicting commit
+        fixture.PushToSourceBranch("d.txt", "d-develop", "Develop change");
+        fixture.MergeSourceIntoUpdaterBranch();
+        fixture.PushToUpdaterBranch("Human", "human@example.com", "a.txt", "a-human", "Human change");
+
+        // Act
+        var pushed = workspace.Push(SourceBranch);
+
+        // Assert
+        Assert.True(pushed);
+        Assert.Equal(["Updates a again", "Updates a", "Initial commit"], fixture.RemoteLog(UpdaterBranch));
     }
 
     [Fact]
@@ -243,9 +325,11 @@ public class GitSourceVersioningWorkspacePushTests
         }
 
         /// <summary>
-        /// Mirrors the remote, adds a commit to the updater branch of the mirror and sets the mirror as the push URL of the updater clone.
+        /// Sets the push URL of the updater clone to a mirror of the remote whose updater branch has one more commit.
+        /// For a path remote, libgit2 reads the remote refs of a push from the push URL but writes the push to the URL,
+        /// so the push sees a moved branch while the tip check, which reads the URL, does not.
         /// </summary>
-        public string CreatePushRemoteWithCommit(string authorName, string authorEmail, string file, string content, string message)
+        public void SetPushUrlToRemoteWithCommit(string authorName, string authorEmail, string file, string content, string message)
         {
             var pushRemote = Path.Join(Path.GetDirectoryName(Remote)!, "push-remote.git");
 
@@ -257,13 +341,19 @@ public class GitSourceVersioningWorkspacePushTests
             GitCli.RunAs(HumanWorkingCopy, authorName, authorEmail, "commit", "-q", "-m", message);
             GitCli.Run(HumanWorkingCopy, "push", "-q", pushRemote, $"HEAD:{UpdaterBranch}");
             GitCli.Run(UpdaterClone, "config", "remote.origin.pushurl", pushRemote);
-
-            return pushRemote;
         }
 
-        public string[] RemoteLog(string branch) => Log(Remote, branch);
+        public void FetchUpdaterClone() => GitCli.Run(UpdaterClone, "fetch", "-q", "origin");
 
-        public string[] Log(string repository, string branch) => GitCli.Run(repository, "log", "--format=%s", branch)
+        public void MergeSourceIntoUpdaterBranch()
+        {
+            GitCli.Run(HumanWorkingCopy, "fetch", "-q", "origin");
+            GitCli.Run(HumanWorkingCopy, "checkout", "-q", "-B", UpdaterBranch, $"origin/{UpdaterBranch}");
+            GitCli.RunAs(HumanWorkingCopy, "Human", "human@example.com", "merge", "-q", "--no-ff", "-m", $"Merge {SourceBranch}", $"origin/{SourceBranch}");
+            GitCli.Run(HumanWorkingCopy, "push", "-q", "origin", $"HEAD:{UpdaterBranch}");
+        }
+
+        public string[] RemoteLog(string branch) => GitCli.Run(Remote, "log", "--format=%s", branch)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
         public string RemoteAuthor(string revision) => GitCli.Run(Remote, "log", "-1", "--format=%an <%ae>", revision).Trim();
