@@ -447,12 +447,22 @@ public sealed class GitSourceVersioningWorkspace(
                 ResetHard(head);
                 continue;
             }
-            catch (Exception exception)
+            catch (LibGit2SharpException exception)
             {
+                ResetHard(head);
+
                 if (logger.IsEnabled(LogLevel.Warning))
                 {
-                    logger.LogWarning(exception, "Cherry-pick of {Commit} failed", commit.Id.Sha[..7]);
+                    logger.LogWarning(
+                        exception,
+                        "Cherry-pick of commit {Commit} by {Author} \"{Message}\" failed and the commit is dropped; the push overwrites it",
+                        commit.Id.Sha[..7],
+                        commit.Author.Name,
+                        commit.MessageShort
+                    );
                 }
+
+                continue;
             }
 
             ResetHard(head);
@@ -477,22 +487,45 @@ public sealed class GitSourceVersioningWorkspace(
          && string.Equals(commit.Author.Email, authorEmail, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Lists the non-merge commits reachable from <paramref name="tip"/> but not from <paramref name="exclude"/>, oldest first.
-    /// Merge commits are skipped, as a rebase does.
+    /// Lists the non-merge commits reachable from <paramref name="tip"/> but not from any of <paramref name="exclude"/>, oldest first.
+    /// Merge commits are skipped, as a rebase does, and logged, because the push overwrites them.
     /// </summary>
     private List<Commit> GetCommitsToReplay(
         Commit tip,
-        Commit? exclude
-    ) => _worktreeRepository.Commits
-        .QueryBy(new CommitFilter
+        params Commit?[] exclude
+    )
+    {
+        var filter = new CommitFilter
         {
             IncludeReachableFrom = tip,
-            ExcludeReachableFrom = exclude,
+            ExcludeReachableFrom = exclude.AsValueEnumerable().OfType<Commit>().ToList(),
             SortBy = CommitSortStrategies.Topological | CommitSortStrategies.Reverse,
-        })
-        .AsValueEnumerable()
-        .Where(x => x.Parents.AsValueEnumerable().Count() <= 1)
-        .ToList();
+        };
+
+        var commits = new List<Commit>();
+
+        foreach (var commit in _worktreeRepository.Commits.QueryBy(filter))
+        {
+            if (commit.Parents.AsValueEnumerable().Count() > 1)
+            {
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        "Merge commit {Commit} by {Author} \"{Message}\" is not replayed and is dropped; the push overwrites it",
+                        commit.Id.Sha[..7],
+                        commit.Author.Name,
+                        commit.MessageShort
+                    );
+                }
+
+                continue;
+            }
+
+            commits.Add(commit);
+        }
+
+        return commits;
+    }
 
     /// <summary>
     /// Resets HEAD to <paramref name="baseCommit"/> and cherry-picks <paramref name="commits"/> on top.
@@ -536,7 +569,7 @@ public sealed class GitSourceVersioningWorkspace(
                 }
             }
         }
-        catch (Exception exception)
+        catch (LibGit2SharpException exception)
         {
             if (logger.IsEnabled(LogLevel.Warning))
             {
@@ -591,9 +624,8 @@ public sealed class GitSourceVersioningWorkspace(
             var branchName = _worktreeRepository.Head.FriendlyName;
             var canonicalName = _worktreeRepository.Head.CanonicalName;
 
-            var expectedRemoteTip = _isLeaseFetched
-                ? _leaseTip
-                : _worktreeRepository.Branches[$"{GitConstants.DefaultRemote}/{branchName}"]?.Tip.Id;
+            // Without the fetch in TryPullRebase, HEAD is not based on the remote branch, so every remote commit is integrated
+            var expectedRemoteTip = _isLeaseFetched ? _leaseTip : null;
 
             for (var attempt = 1; attempt <= MaxPushAttempts; attempt++)
             {
@@ -672,6 +704,7 @@ public sealed class GitSourceVersioningWorkspace(
                 }
 
                 string? pushError = null;
+                var leaseTip = currentRemoteTip ?? ObjectId.Zero;
                 try
                 {
                     _worktreeRepository.Network.Push(
@@ -681,13 +714,22 @@ public sealed class GitSourceVersioningWorkspace(
                         {
                             CredentialsProvider = (_, _, _) => gitCredentials.ToGitCredentials(),
                             OnPushStatusError = error => pushError = error.Message,
+                            // Force-with-lease: SourceObjectId is the remote tip that the push connection replaces; cancel when it is not the checked tip
+                            OnNegotiationCompletedBeforePush = updates => updates
+                                .AsValueEnumerable()
+                                .Where(x => x.DestinationRefName == canonicalName)
+                                .All(x => x.SourceObjectId == leaseTip),
                         }
                     );
                 }
+                // The remote branch moved after the tip check; the next attempt integrates it
                 catch (NonFastForwardException exception)
                 {
-                    // The remote branch moved after the tip check; the next attempt integrates it
                     pushError = exception.Message;
+                }
+                catch (UserCancelledException)
+                {
+                    pushError = "the remote branch moved after the tip check";
                 }
 
                 if (pushError is null)
@@ -737,6 +779,7 @@ public sealed class GitSourceVersioningWorkspace(
     /// Pull --rebase: fetches the remote branch, replays the commits made since <see cref="TryPullRebase"/> on top of it,
     /// then rebases the result onto the source branch. When the replay conflicts, the local commits stay and the remote
     /// commits pushed since <paramref name="expectedRemoteTip"/> by other authors are cherry-picked onto them; the push overwrites the remote branch.
+    /// Commits that are already in the source branch, for example through a merge of the source branch, are not cherry-picked.
     /// </summary>
     private void IntegrateRemoteChanges(
         string branchName,
@@ -760,7 +803,11 @@ public sealed class GitSourceVersioningWorkspace(
 
         if (!TryReplayCommits(remoteBranch.Tip, localCommits, committerName, committerEmail))
         {
-            var newRemoteCommits = GetCommitsToReplay(remoteBranch.Tip, expectedRemoteTip is null ? localTip : _worktreeRepository.Lookup<Commit>(expectedRemoteTip))
+            var newRemoteCommits = GetCommitsToReplay(
+                    remoteBranch.Tip,
+                    expectedRemoteTip is null ? localTip : _worktreeRepository.Lookup<Commit>(expectedRemoteTip),
+                    _worktreeRepository.Branches[$"{GitConstants.DefaultRemote}/{sourceBranchName}"]?.Tip
+                )
                 .AsValueEnumerable()
                 .Where(x => _authorName is null || _authorEmail is null || !IsAuthoredBy(x, _authorName, _authorEmail))
                 .ToList();
@@ -768,7 +815,8 @@ public sealed class GitSourceVersioningWorkspace(
             if (logger.IsEnabled(LogLevel.Warning))
             {
                 logger.LogWarning(
-                    "Local commits conflict with remote branch {BranchName} at {RemoteCommit}; cherry-picking its {CommitCount} new commit(s) onto the local commits, the push overwrites the remote branch",
+                    "Local commits conflict with remote branch {BranchName} at {RemoteCommit}; "
+                    + "cherry-picking its {CommitCount} new commit(s) onto the local commits, the push overwrites the remote branch",
                     branchName,
                     remoteBranch.Tip.Id.Sha[..7],
                     newRemoteCommits.Count
