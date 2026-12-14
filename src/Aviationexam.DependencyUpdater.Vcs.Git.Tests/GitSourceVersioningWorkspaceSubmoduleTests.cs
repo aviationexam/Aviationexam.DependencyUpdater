@@ -2,7 +2,6 @@ using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Interfaces;
 using Microsoft.Extensions.Logging.Abstractions;
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Xunit;
@@ -156,36 +155,6 @@ public class GitSourceVersioningWorkspaceSubmoduleTests
             return Git(SubmoduleWorkingCopy, "rev-parse", "HEAD").Trim();
         }
 
-        private static string Git(string workingDirectory, params string[] arguments)
-        {
-            var startInfo = new ProcessStartInfo("git")
-            {
-                WorkingDirectory = workingDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            foreach (var argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-
-            startInfo.Environment["GIT_AUTHOR_NAME"] = "Test";
-            startInfo.Environment["GIT_AUTHOR_EMAIL"] = "test@example.com";
-            startInfo.Environment["GIT_COMMITTER_NAME"] = "Test";
-            startInfo.Environment["GIT_COMMITTER_EMAIL"] = "test@example.com";
-
-            using var process = Process.Start(startInfo)!;
-            var output = process.StandardOutput.ReadToEnd();
-            var error = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-
-            if (process.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed ({process.ExitCode}): {error}");
-            }
-
-            return output;
-        }
+        private static string Git(string workingDirectory, params string[] arguments) => GitCli.Run(workingDirectory, arguments);
     }
 }
