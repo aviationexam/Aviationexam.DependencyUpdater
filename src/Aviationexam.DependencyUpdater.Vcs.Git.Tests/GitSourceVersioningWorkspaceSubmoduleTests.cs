@@ -12,6 +12,50 @@ public class GitSourceVersioningWorkspaceSubmoduleTests
 {
     private static readonly GitCredentialsConfiguration NoCredentials = new();
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CommitChanges_AfterPullingDifferentGitlink_PreservesBranchPointer(bool changePackage)
+    {
+        // Arrange
+        using var root = new TemporaryDirectoryProvider(NullLogger.Instance);
+        var fixture = SubmoduleFixture.Create(root.TemporaryDirectory);
+        var branchSha = fixture.CommitToSubmodule("Second change");
+        var branchTip = fixture.PushGitlink("update/package", branchSha);
+
+        using var sourceVersioning = new GitSourceVersioningFactory(TimeProvider.System, NullLoggerFactory.Instance)
+            .CreateSourceVersioning(fixture.SuperprojectClone);
+        using var workspace = sourceVersioning.CreateWorkspace(
+            NoCredentials, Path.Join(root.TemporaryDirectory, "worktree"), "main", "update/package", "update-package"
+        );
+        var directory = workspace.GetWorkspaceDirectory();
+
+        // Act
+        workspace.TryPullRebase("main", "Updater", "updater@example.com");
+        Assert.Equal(branchTip, GitCli.Run(directory, "rev-parse", "HEAD").Trim());
+        if (changePackage)
+        {
+            File.WriteAllText(Path.Join(directory, "packages.lock.json"), "{}");
+        }
+
+        var hasChanges = workspace.HasUncommitedChanges();
+        workspace.CommitChanges("Update packages", "Updater", "updater@example.com");
+
+        // Assert
+        Assert.Equal(branchSha, GitCli.Run(directory, "rev-parse", "HEAD:sub").Trim());
+        Assert.Equal(changePackage, hasChanges);
+        if (changePackage)
+        {
+            Assert.Equal("packages.lock.json", GitCli.Run(directory, "diff", "--name-only", branchTip, "HEAD").Trim());
+        }
+        else
+        {
+            Assert.Equal(branchTip, GitCli.Run(directory, "rev-parse", "HEAD").Trim());
+        }
+
+        Assert.False(workspace.HasUncommitedChanges());
+    }
+
     [Fact]
     public void UpdateSubmodule_ReturnsCommitsBetweenSourceBranchAndUpstream()
     {
@@ -46,6 +90,9 @@ public class GitSourceVersioningWorkspaceSubmoduleTests
         Assert.Equal([thirdSha, secondSha], result.Commits.Select(x => x.Sha));
         Assert.Equal("Third change\n\nWith a body\n", result.Commits[0].Message);
         Assert.True(workspace.HasUncommitedChanges());
+        workspace.CommitChanges("Update submodule", "Updater", "updater@example.com");
+        Assert.Equal(thirdSha, GitCli.Run(workspace.GetWorkspaceDirectory(), "rev-parse", "HEAD:sub").Trim());
+        Assert.False(workspace.HasUncommitedChanges());
     }
 
     [Fact]
@@ -107,6 +154,7 @@ public class GitSourceVersioningWorkspaceSubmoduleTests
         public required string SubmoduleRemote { get; init; }
         public required string SubmoduleWorkingCopy { get; init; }
         public required string SuperprojectClone { get; init; }
+        public required string SuperprojectWorkingCopy { get; init; }
         public required string SubmoduleSha { get; init; }
 
         public static SubmoduleFixture Create(string root)
@@ -141,8 +189,17 @@ public class GitSourceVersioningWorkspaceSubmoduleTests
                 SubmoduleRemote = submoduleRemote,
                 SubmoduleWorkingCopy = submoduleWorkingCopy,
                 SuperprojectClone = superprojectClone,
+                SuperprojectWorkingCopy = superprojectWorkingCopy,
                 SubmoduleSha = submoduleSha,
             };
+        }
+
+        public string PushGitlink(string branch, string sha)
+        {
+            Git(SuperprojectWorkingCopy, "update-index", "--cacheinfo", $"160000,{sha},sub");
+            Git(SuperprojectWorkingCopy, "commit", "-qm", "Update submodule");
+            Git(SuperprojectWorkingCopy, "push", "-q", "origin", $"HEAD:{branch}");
+            return Git(SuperprojectWorkingCopy, "rev-parse", "HEAD").Trim();
         }
 
         public string CommitToSubmodule(string message)

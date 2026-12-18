@@ -134,6 +134,7 @@ public sealed class GitSourceVersioningWorkspace(
             }
 
             submoduleRepository.Reset(ResetMode.Hard, upstreamBranch.Tip);
+            Commands.Stage(_worktreeRepository, submoduleInstance.Path, new StageOptions { ExplicitPathsOptions = new() });
 
             // The pull request branch may already carry an earlier bump, so the commits are listed since the source branch
             var fromCommit = GetSubmoduleCommitOnSourceBranch(submoduleInstance.Path, sourceBranchName) ?? submoduleInstance.HeadCommitId;
@@ -194,9 +195,20 @@ public sealed class GitSourceVersioningWorkspace(
     {
         lock (gitRepositoryLock)
         {
-            return _worktreeRepository.RetrieveStatus().IsDirty;
+            return GetFileChanges().IsDirty || HasStagedChanges();
         }
     }
+
+    // A reset or rebase can move a gitlink without moving its checkout. Only UpdateSubmodule stages gitlinks.
+    private RepositoryStatus GetFileChanges() => _worktreeRepository.RetrieveStatus(new StatusOptions
+    {
+        Show = StatusShowOption.WorkDirOnly,
+        ExcludeSubmodules = true,
+        IncludeIgnored = false,
+        RecurseUntrackedDirs = true,
+    });
+
+    private bool HasStagedChanges() => _worktreeRepository.RetrieveStatus(new StatusOptions { Show = StatusShowOption.IndexOnly }).IsDirty;
 
     public void CommitChanges(
         string message,
@@ -206,11 +218,13 @@ public sealed class GitSourceVersioningWorkspace(
     {
         lock (gitRepositoryLock)
         {
-            // Stage all changes (modified, added, removed)
-            Commands.Stage(_worktreeRepository, "*");
+            var files = GetFileChanges();
+            if (files.IsDirty)
+            {
+                Commands.Stage(_worktreeRepository, files.AsValueEnumerable().Select(x => x.FilePath).ToArray(), new StageOptions { ExplicitPathsOptions = new() });
+            }
 
-            // Check if there is anything to commit
-            if (!_worktreeRepository.RetrieveStatus().IsDirty)
+            if (!HasStagedChanges())
             {
                 return;
             }
