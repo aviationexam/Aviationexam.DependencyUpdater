@@ -127,24 +127,25 @@ public sealed class PackageUpdater(
         );
 
         var commitMessage = updatedPackages.GetCommitMessage();
-        var description = commitMessage;
-
-        if (commitMessage is not null)
+        if (commitMessage is null)
         {
-            var releaseNotes = await releaseNotesCollector.CollectReleaseNotesAsync(
-                updatedPackages,
-                nugetUpdaterContext,
-                sourceRepositories,
-                cachingConfiguration,
-                cancellationToken
-            );
-
-            description = ReleaseNotesFormatter.AppendToDescription(
-                commitMessage,
-                ReleaseNotesFormatter.BuildSection(releaseNotes),
-                repositoryClient.MaxPullRequestDescriptionLength
-            );
+            // Keep an existing PR tracked without publishing unrelated changes from a restore.
+            return pullRequestId;
         }
+
+        var releaseNotes = await releaseNotesCollector.CollectReleaseNotesAsync(
+            updatedPackages,
+            nugetUpdaterContext,
+            sourceRepositories,
+            cachingConfiguration,
+            cancellationToken
+        );
+
+        var description = ReleaseNotesFormatter.AppendToDescription(
+            commitMessage,
+            ReleaseNotesFormatter.BuildSection(releaseNotes),
+            repositoryClient.MaxPullRequestDescriptionLength
+        );
 
         // Process pull request based on update status
         return await HandlePullRequestAsync(

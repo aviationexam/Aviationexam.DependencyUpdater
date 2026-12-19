@@ -11,8 +11,12 @@ public static class NugetUpdatesExtensions
         this T updatedPackages
     ) where T : IReadOnlyCollection<NugetUpdateCandidate>
     {
-        var stringBuilder = new StringBuilder();
+        if (updatedPackages.Count == 0)
+        {
+            return null;
+        }
 
+        var stringBuilder = new StringBuilder();
         var distinctPackageCount = updatedPackages
             .AsValueEnumerable()
             .Select(x => x.NugetDependency.NugetPackage.GetPackageName())
@@ -35,11 +39,6 @@ public static class NugetUpdatesExtensions
                     stringBuilder.AppendLine($"- {line}");
                 }
             }
-        }
-
-        if (stringBuilder.Length == 0)
-        {
-            return null;
         }
 
         return stringBuilder.ToString();
