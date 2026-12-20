@@ -97,6 +97,14 @@ public class GroupEntryExtensionsTests
     }
 
     [Fact]
+    public void GetCommitMessage_NoUpdates_ReturnsNull()
+    {
+        NugetUpdateCandidate[] updates = [];
+
+        Assert.Null(updates.GetCommitMessage());
+    }
+
+    [Fact]
     public void GetCommitMessage_SinglePackageMultipleFrameworksDifferentVersions_ShowsMultipleLines()
     {
         var updateResults = new List<NugetUpdateCandidate>
