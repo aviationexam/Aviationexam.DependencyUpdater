@@ -66,7 +66,8 @@ public sealed class DependencyAnalyzer(
 
             return new DependencyAnalysisResult(
                 possiblePackageVersions,
-                new Dictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>()
+                new Dictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>(),
+                metadata
             )
             {
                 CandidatePackageFlags = candidateFlags,
@@ -78,7 +79,7 @@ public sealed class DependencyAnalyzer(
             ignoreResolver, new PackageBaselines(fallback, fallback), possiblePackageVersions,
             sourceRepositories, nugetUpdaterContext, metadata, cachingConfiguration, cancellationToken
         );
-        return new DependencyAnalysisResult(possiblePackageVersions, packageFlags);
+        return new DependencyAnalysisResult(possiblePackageVersions, packageFlags, metadata);
     }
 
     private async Task<IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>> ProcessFlagsAsync(

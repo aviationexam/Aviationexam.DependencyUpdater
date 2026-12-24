@@ -10,7 +10,8 @@ namespace Aviationexam.DependencyUpdater.Nuget.Projects;
 /// Tracks the versions changed by one group of updates, and checks further updates against them.
 /// </summary>
 public sealed class PackageVersionSet(
-    ProjectGraph projectGraph
+    ProjectGraph projectGraph,
+    IReadOnlyDictionary<Package, PackageVersionWithDependencySets?> packagesMetadata
 )
 {
     private readonly Dictionary<PackageDeclaration, PossiblePackageVersion> _updates = [];
@@ -41,7 +42,7 @@ public sealed class PackageVersionSet(
     }
 
     /// <summary>
-    /// Finds a project that uses a lower version of a package than the update requires.
+    /// Finds a project that uses a lower version of a package than the update requires, directly or through its dependencies.
     /// </summary>
     public VersionConflict? FindConflict(NugetUpdateCandidate candidate)
     {
@@ -79,16 +80,31 @@ public sealed class PackageVersionSet(
         foreach (var node in projectGraph.GetNodes(declaration).Union(_newConsumers.GetValueOrDefault(declaration) ?? []))
         {
             var visited = new HashSet<PackageDeclaration> { declaration };
-            var pending = new Queue<(PackageDeclaration Declaration, PossiblePackageVersion Version)>();
-            pending.Enqueue((declaration, candidate.PossiblePackageVersion));
+            var visitedPackages = new HashSet<Package>();
+            var pending = new Queue<PossiblePackageVersion>();
+            pending.Enqueue(candidate.PossiblePackageVersion);
             while (pending.TryDequeue(out var current))
             {
                 var framework = node.Context.TargetFramework;
-                var group = current.Version.CompatibleDependencySets.FirstOrDefault(x => x.TargetFramework == framework)
-                    ?? _frameworks.GetPreferredDependencySets(current.Version.PackageVersion.DependencySets, [new(framework)]).FirstOrDefault();
+                var group = current.CompatibleDependencySets.FirstOrDefault(x => x.TargetFramework == framework)
+                    ?? _frameworks.GetPreferredDependencySets(current.PackageVersion.DependencySets, [new(framework)]).FirstOrDefault();
                 foreach (var dependency in group?.Packages ?? [])
                 {
-                    if (!node.Packages.TryGetValue(dependency.Id, out var restored))
+                    var restored = node.Packages.GetValueOrDefault(dependency.Id);
+
+                    // The project does not set the version itself, so NuGet restores the required version with its dependencies
+                    if (
+                        dependency.MinVersion is { } minVersion
+                        && (restored is null || (restored.IsInherited && minVersion > restored.GetVersion(GetVersion)))
+                        && new Package(dependency.Id, minVersion) is var requiredPackage
+                        && visitedPackages.Add(requiredPackage)
+                        && packagesMetadata.GetValueOrDefault(requiredPackage) is { } metadata
+                    )
+                    {
+                        pending.Enqueue(new PossiblePackageVersion(metadata, []));
+                    }
+
+                    if (restored is null)
                     {
                         continue;
                     }
@@ -102,7 +118,7 @@ public sealed class PackageVersionSet(
                         {
                             if (_updates.TryGetValue(pin, out var update) && visited.Add(pin))
                             {
-                                pending.Enqueue((pin, update));
+                                pending.Enqueue(update);
                             }
                         }
                     }

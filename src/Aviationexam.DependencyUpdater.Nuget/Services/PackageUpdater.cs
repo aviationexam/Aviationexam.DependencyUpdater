@@ -36,6 +36,7 @@ public sealed class PackageUpdater(
         bool executeRestore,
         string? restoreDirectory,
         Queue<(IReadOnlyCollection<NugetUpdateCandidate> NugetUpdateCandidates, GroupEntry GroupEntry)> groupedPackagesToUpdateQueue,
+        IReadOnlyDictionary<Package, PackageVersionWithDependencySets?> packagesMetadata,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -55,6 +56,7 @@ public sealed class PackageUpdater(
                 restoreDirectory,
                 groupedPackagesToUpdate.GroupEntry,
                 groupedPackagesToUpdate.NugetUpdateCandidates,
+                packagesMetadata,
                 nugetUpdaterContext,
                 sourceRepositories,
                 cachingConfiguration,
@@ -81,6 +83,7 @@ public sealed class PackageUpdater(
         string? restoreDirectory,
         GroupEntry groupEntry,
         IReadOnlyCollection<NugetUpdateCandidate> nugetUpdateCandidates,
+        IReadOnlyDictionary<Package, PackageVersionWithDependencySets?> packagesMetadata,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -104,7 +107,7 @@ public sealed class PackageUpdater(
             authorEmail: gitMetadataConfig.CommitAuthorEmail
         );
 
-        var packageVersions = new PackageVersionSet(nugetUpdaterContext.ProjectGraph);
+        var packageVersions = new PackageVersionSet(nugetUpdaterContext.ProjectGraph, packagesMetadata);
 
         var updatedPackages = await UpdatePackageVersionsAsync(
             gitWorkspace,
