@@ -16,7 +16,8 @@ public sealed class TargetFrameworksResolverTests
     [InlineData("any", "net10.0", "any")]
     [InlineData("net8.0", "netstandard2.0", "")]
     [InlineData("net8.0", "netstandard2.0;net10.0", "")]
-    [InlineData("net8.0", "", "")]
+    [InlineData("net462;net6.0-windows7.0", "net9.0-windows", "net6.0-windows7.0")]
+    [InlineData("net8.0;net8.0-windows7.0", "net8.0-windows", "net8.0-windows7.0")]
     public void GetNearestDependencySets_SelectsOneGroupPerTargetFramework(
         string packageGroups, string targetFrameworks, string expectedGroups
     )
@@ -36,14 +37,36 @@ public sealed class TargetFrameworksResolverTests
         Assert.Equal(expectedGroups is "" ? [] : projectFrameworks, result.Select(x => x.TargetFramework));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("any")]
+    public void GetNearestDependencySets_UnknownTargetFramework_AllowsPackageWithoutDependencies(string targetFrameworks)
+    {
+        // Arrange
+        DependencySet[] dependencySets = [new("net462", [new PackageDependencyInfo("A")]), new("net8.0", [new PackageDependencyInfo("B")])];
+
+        // Act
+        var result = new TargetFrameworksResolver().GetNearestDependencySets(
+            dependencySets,
+            [.. Split(targetFrameworks).Select(x => new NugetTargetFramework(x))]
+        );
+
+        // Assert
+        var dependencySet = Assert.Single(result);
+        Assert.Equal(NugetTargetFramework.Any.TargetFramework, dependencySet.TargetFramework);
+        Assert.Empty(dependencySet.Packages);
+    }
+
     [Fact]
     public void GetNearestDependencySets_PackageWithoutGroups_SupportsEveryTargetFramework()
     {
+        // Act
         var result = new TargetFrameworksResolver().GetNearestDependencySets(
             [],
             [new NugetTargetFramework("netstandard2.0"), new NugetTargetFramework("net10.0")]
         );
 
+        // Assert
         Assert.Equal(["netstandard2.0", "net10.0"], result.Select(x => x.TargetFramework));
         Assert.All(result, x => Assert.Empty(x.Packages));
     }

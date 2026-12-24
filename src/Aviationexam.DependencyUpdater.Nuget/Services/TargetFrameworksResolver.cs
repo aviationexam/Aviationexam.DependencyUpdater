@@ -1,6 +1,7 @@
 using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using NuGet.Frameworks;
+using System;
 using System.Collections.Generic;
 using ZLinq;
 
@@ -18,11 +19,16 @@ public sealed class TargetFrameworksResolver
         IReadOnlyCollection<NugetTargetFramework> targetFrameworks
     )
     {
+        if (targetFrameworks.Count == 0)
+        {
+            targetFrameworks = [NugetTargetFramework.Any];
+        }
+
         var nearestDependencySets = new List<DependencySet>(targetFrameworks.Count);
 
         foreach (var targetFramework in targetFrameworks.AsValueEnumerable().Distinct())
         {
-            if (dependencySets.Count == 0)
+            if (dependencySets.Count == 0 || targetFramework == NugetTargetFramework.Any)
             {
                 nearestDependencySets.Add(new DependencySet(targetFramework.TargetFramework, []));
                 continue;
@@ -45,7 +51,13 @@ public sealed class TargetFrameworksResolver
         return nearestDependencySets;
     }
 
-    private static NuGetFramework Parse(
-        string targetFramework
-    ) => NuGetFramework.Parse(targetFramework, DefaultFrameworkNameProvider.Instance);
+    private static NuGetFramework Parse(string targetFramework)
+    {
+        var framework = NuGetFramework.Parse(targetFramework, DefaultFrameworkNameProvider.Instance);
+
+        // The SDK restores net8.0-windows as net8.0-windows7.0
+        return framework is { Platform: "windows", PlatformVersion: { Major: 0, Minor: 0 } }
+            ? new NuGetFramework(framework.Framework, framework.Version, framework.Platform, new Version(7, 0))
+            : framework;
+    }
 }
