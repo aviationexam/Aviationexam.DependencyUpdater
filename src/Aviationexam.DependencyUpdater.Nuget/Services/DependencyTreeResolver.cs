@@ -2,11 +2,11 @@ using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
+using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 namespace Aviationexam.DependencyUpdater.Nuget.Services;
 
 /// <summary>
-/// Walks the dependency tree of each project, to find the target frameworks in which centrally declared packages are restored. It assumes that central versions also apply to transitive dependencies.
+/// Walks the dependency tree of each project, to find the target frameworks in which centrally declared packages are restored.
 /// </summary>
 public sealed class DependencyTreeResolver(
     IDependencyVersionsFetcher dependencyVersionsFetcher,
@@ -50,7 +50,7 @@ public sealed class DependencyTreeResolver(
                         TargetFrameworks =
                         [
                             .. x.TargetFrameworks
-                                .Union(reachedTargetFrameworks.GetValueOrDefault(x) ?? [])
+                                .Union(reachedTargetFrameworks.GetValueOrDefault(PackageDeclaration.Create(x)) ?? [])
                                 .Where(y => y != NugetTargetFramework.Any)
                                 .OrderBy(y => y.TargetFramework, StringComparer.Ordinal),
                             NugetTargetFramework.Any,
@@ -66,21 +66,14 @@ public sealed class DependencyTreeResolver(
         dependency.NugetFile.Type is ENugetFileType.DirectoryPackagesProps
         && dependency.NugetPackage is NugetPackageVersion { Condition: null or "" };
 
-    private async Task<IReadOnlyDictionary<NugetDependency, HashSet<NugetTargetFramework>>> WalkTreesAsync(
+    private async Task<IReadOnlyDictionary<PackageDeclaration, HashSet<NugetTargetFramework>>> WalkTreesAsync(
         NugetUpdaterContext context,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
     )
     {
-        var centralVersions = context.Dependencies
-            .Where(x => x.NugetFile.Type is ENugetFileType.DirectoryPackagesProps)
-            .ToLookup(x => x.NugetPackage.GetPackageName(), StringComparer.OrdinalIgnoreCase);
-        var centralFiles = context.ProjectReferences
-            .Select(x => x.ProjectPath)
-            .Distinct()
-            .ToDictionary(x => x, x => GetCentralFiles(context.CentralPackageFiles, x));
-        var reachedTargetFrameworks = new Dictionary<NugetDependency, HashSet<NugetTargetFramework>>();
+        var reachedTargetFrameworks = new Dictionary<PackageDeclaration, HashSet<NugetTargetFramework>>();
         var packagesMetadata = new ConcurrentDictionary<Package, PackageVersionWithDependencySets?>();
         var parallelOptions = new ParallelOptions
         {
@@ -88,22 +81,11 @@ public sealed class DependencyTreeResolver(
             CancellationToken = cancellationToken,
         };
 
-        var directReferences = context.ProjectReferences
-            .SelectMany(x => x.Reference.TargetFrameworks.Select(targetFramework => (
-                Project: new ProjectTarget(x.ProjectPath, targetFramework),
-                x.Reference
-            )))
-            .ToLookup(x => x.Project, x => x.Reference);
-        var directReferenceNames = directReferences.ToDictionary(
-            x => x.Key,
-            x => x.Select(reference => reference.NugetPackage.GetPackageName()).ToHashSet(StringComparer.OrdinalIgnoreCase)
-        );
-
-        var level = directReferences
-            .SelectMany(x => x.SelectMany(reference => reference.NugetPackage.GetVersion() is { } version
-                ? [new TreeNode(x.Key, new Package(reference.NugetPackage.GetPackageName(), version))]
-                : GetCentralVersions(centralVersions, centralFiles, reference.NugetPackage.GetPackageName(), x.Key).SelectMany(central => GetNodes(central, x.Key))
-            ))
+        var level = context.Projects
+            .SelectMany(project => project.Packages.Values
+                .Where(x => x.IsReferenced)
+                .Select(x => new TreeNode(project, new Package(x.Name, x.Version)))
+            )
             .ToHashSet();
         var visitedNodes = level.ToHashSet();
 
@@ -124,32 +106,41 @@ public sealed class DependencyTreeResolver(
                     continue;
                 }
 
+                var targetFramework = new NugetTargetFramework(project.Context.TargetFramework);
                 var dependencies = targetFrameworksResolver
-                    .GetPreferredDependencySets(metadata.DependencySets, [project.TargetFramework])
-                    .SelectMany(x => x.Packages)
-                    // The walk already starts from the versions of direct references
-                    .Where(x => !directReferenceNames[project].Contains(x.Id));
+                    .GetPreferredDependencySets(metadata.DependencySets, [targetFramework])
+                    .SelectMany(x => x.Packages);
 
                 foreach (var dependency in dependencies)
                 {
-                    var applicableVersions = GetCentralVersions(centralVersions, centralFiles, dependency.Id, project);
-
-                    foreach (var centralVersion in applicableVersions)
+                    if (!project.Packages.TryGetValue(dependency.Id, out var declaredPackage))
                     {
-                        if (!reachedTargetFrameworks.TryGetValue(centralVersion, out var targetFrameworks))
+                        if (dependency.MinVersion is { } minVersion)
                         {
-                            targetFrameworks = [];
-                            reachedTargetFrameworks[centralVersion] = targetFrameworks;
+                            nextLevel.Add(new TreeNode(project, new Package(dependency.Id, minVersion)));
                         }
 
-                        targetFrameworks.Add(project.TargetFramework);
-                        nextLevel.UnionWith(GetNodes(centralVersion, project));
+                        continue;
                     }
 
-                    if (applicableVersions.Count == 0 && dependency.MinVersion is { } minVersion)
+                    // The walk already starts from the versions of direct references
+                    if (declaredPackage.IsReferenced)
                     {
-                        nextLevel.Add(new TreeNode(project, new Package(dependency.Id, minVersion)));
+                        continue;
                     }
+
+                    if (declaredPackage.Declaration is { } declaration)
+                    {
+                        if (!reachedTargetFrameworks.TryGetValue(declaration, out var targetFrameworks))
+                        {
+                            targetFrameworks = [];
+                            reachedTargetFrameworks[declaration] = targetFrameworks;
+                        }
+
+                        targetFrameworks.Add(targetFramework);
+                    }
+
+                    nextLevel.Add(new TreeNode(project, new Package(declaredPackage.Name, declaredPackage.Version)));
                 }
             }
 
@@ -160,56 +151,6 @@ public sealed class DependencyTreeResolver(
 
         return reachedTargetFrameworks;
     }
-
-    /// <summary>
-    /// Gets the central files that apply to the project: the nearest one, and the next one above for as long as a file has an import.
-    /// The import is not evaluated, so an unrelated import can add a file, which only makes the checks stricter.
-    /// </summary>
-    private static IReadOnlySet<string> GetCentralFiles(
-        IReadOnlyCollection<(string Path, bool HasImport)> centralPackageFiles,
-        string projectPath
-    )
-    {
-        var applicableFiles = new HashSet<string>();
-
-        foreach (
-            var (path, hasImport) in centralPackageFiles
-                .Where(x => Path.GetDirectoryName(x.Path) is not { Length: > 0 } directory
-                            || projectPath.StartsWith($"{directory}{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                )
-                .OrderByDescending(x => x.Path.Length)
-        )
-        {
-            applicableFiles.Add(path);
-
-            if (!hasImport)
-            {
-                break;
-            }
-        }
-
-        return applicableFiles;
-    }
-
-    /// <summary>
-    /// Gets the declarations from the central files of the project, without those conditioned on another target framework.
-    /// </summary>
-    private static IReadOnlyCollection<NugetDependency> GetCentralVersions(
-        ILookup<string, NugetDependency> centralVersions,
-        IReadOnlyDictionary<string, IReadOnlySet<string>> centralFiles,
-        string packageName,
-        ProjectTarget project
-    ) =>
-    [
-        .. centralVersions[packageName]
-            .Where(x => centralFiles[project.ProjectPath].Contains(x.NugetFile.RelativePath))
-            .Where(x => x.NugetPackage is not NugetPackageVersion { Condition.Length: > 0 } || x.TargetFrameworks.Contains(project.TargetFramework)),
-    ];
-
-    private static IEnumerable<TreeNode> GetNodes(NugetDependency centralVersion, ProjectTarget project) =>
-        centralVersion.NugetPackage.GetVersion() is { } version
-            ? [new TreeNode(project, new Package(centralVersion.NugetPackage.GetPackageName(), version))]
-            : [];
 
     /// <returns>Null when the package is not available, so the dependencies of other packages are still checked.</returns>
     private async Task<PackageVersionWithDependencySets?> FetchMetadataAsync(
@@ -241,7 +182,5 @@ public sealed class DependencyTreeResolver(
         }
     }
 
-    private sealed record ProjectTarget(string ProjectPath, NugetTargetFramework TargetFramework);
-
-    private sealed record TreeNode(ProjectTarget Project, Package Package);
+    private sealed record TreeNode(EvaluatedProject Project, Package Package);
 }

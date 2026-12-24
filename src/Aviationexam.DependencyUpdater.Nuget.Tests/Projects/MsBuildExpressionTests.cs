@@ -1,0 +1,39 @@
+using Aviationexam.DependencyUpdater.Nuget.Projects;
+using System;
+using System.Collections.Generic;
+using Xunit;
+
+namespace Aviationexam.DependencyUpdater.Nuget.Tests.Projects;
+
+public sealed class MsBuildExpressionTests
+{
+    private static readonly Dictionary<string, string> Properties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["TargetFramework"] = "net8.0",
+        ["MSBuildProjectName"] = "Library",
+        ["Enabled"] = "true",
+    };
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("'$(TargetFramework)' == 'net8.0'", true)]
+    [InlineData("'$(TargetFramework)'=='NET8.0'", true)]
+    [InlineData("$(TargetFramework) == 'net8.0'", true)]
+    [InlineData("'$(TargetFramework)' != 'net8.0'", false)]
+    [InlineData("'$(TargetFramework)' == 'net10.0' or '$(TargetFramework)' == 'net8.0'", true)]
+    [InlineData("'$(TargetFramework)' == 'net8.0' and '$(MSBuildProjectName)' != 'Library'", false)]
+    [InlineData("!('$(TargetFramework)' == 'net10.0')", true)]
+    [InlineData("'$(TargetFramework)|$(MSBuildProjectName)' == 'net8.0|Library'", true)]
+    [InlineData("'$(Undefined)' == ''", true)]
+    [InlineData("$(Enabled)", true)]
+    [InlineData("$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))", true)]
+    [InlineData("!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))", true)]
+    [InlineData("Exists('file.props')", null)]
+    [InlineData("'$([System.String]::Copy('x'))' == 'x'", null)]
+    [InlineData("'$(TargetFramework)' ==", null)]
+    [InlineData("Exists('file.props') or '$(TargetFramework)' == 'net8.0'", null)]
+    public void EvaluateCondition_ReturnsExpectedResult(string? condition, bool? expected)
+    {
+        Assert.Equal(expected, MsBuildExpression.EvaluateCondition(condition, Properties));
+    }
+}

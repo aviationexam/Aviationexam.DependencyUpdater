@@ -1,0 +1,93 @@
+using Aviationexam.DependencyUpdater.Common;
+using Aviationexam.DependencyUpdater.Nuget.Extensions;
+using Aviationexam.DependencyUpdater.Nuget.Factories;
+using Aviationexam.DependencyUpdater.Nuget.Helpers;
+using Aviationexam.DependencyUpdater.Nuget.Models;
+using Aviationexam.DependencyUpdater.Nuget.Parsers;
+using Aviationexam.DependencyUpdater.Nuget.Projects;
+using Aviationexam.DependencyUpdater.Nuget.Services;
+using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Collections.Generic;
+using System.Linq;
+using Xunit;
+using static Aviationexam.DependencyUpdater.Nuget.Tests.Projects.ProjectEvaluatorTests;
+
+namespace Aviationexam.DependencyUpdater.Nuget.Tests;
+
+public sealed class NugetContextFactoryTests
+{
+    [Fact]
+    public void CreateContext_CentralVersions_UseTargetFrameworksOfTheirOwnProjects()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["legacy/Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
+            ["legacy/Legacy.csproj"] = Project("netstandard2.0", """<PackageReference Include="A" />"""),
+            ["modern/Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="2.0.0" />"""),
+            ["modern/Modern.csproj"] = Project("net10.0", """<PackageReference Include="A" />"""),
+        };
+
+        Assert.Equal(["A 1.0.0: netstandard2.0", "A 2.0.0: net10.0"], GetDependencies(fileSystem));
+    }
+
+    [Fact]
+    public void CreateContext_ConditionOnProjectName_SeparatesDeclarations()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(
+                """
+                <PackageVersion Include="A" Version="10.0.0" Condition="'$(MSBuildProjectName)' != 'Legacy'" />
+                <PackageVersion Include="A" Version="8.0.0" Condition="'$(MSBuildProjectName)' == 'Legacy'" />
+                """
+            ),
+            ["Legacy.csproj"] = Project("netstandard2.0", """<PackageReference Include="A" />"""),
+            ["Modern.csproj"] = Project("net8.0;net10.0", """<PackageReference Include="A" />"""),
+        };
+
+        Assert.Equal(["A 10.0.0: net10.0;net8.0", "A 8.0.0: netstandard2.0"], GetDependencies(fileSystem));
+    }
+
+    [Fact]
+    public void CreateContext_UnreferencedCentralVersion_UsesConfiguredTargetFrameworks()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
+            ["App.csproj"] = Project("net10.0", ""),
+        };
+
+        Assert.Equal(["A 1.0.0: net9.0"], GetDependencies(fileSystem));
+    }
+
+    [Fact]
+    public void CreateContext_VersionFromProperty_IsSkipped()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["App.csproj"] = Project("net10.0", """<PackageReference Include="A" Version="$(AVersion)" /><PackageReference Include="B" Version="1.0.0" />"""),
+        };
+
+        Assert.Equal(["B 1.0.0: net10.0"], GetDependencies(fileSystem));
+    }
+
+    private static IEnumerable<string> GetDependencies(InMemoryFileSystem fileSystem)
+    {
+        var conditionResolver = new ConditionalTargetFrameworkResolver(NullLogger<ConditionalTargetFrameworkResolver>.Instance);
+        var factory = new NugetContextFactory(
+            new NugetFinder(fileSystem),
+            new NugetConfigParser(fileSystem, NullLogger<NugetConfigParser>.Instance),
+            new NugetDirectoryPackagesPropsParser(fileSystem, NullLogger<NugetDirectoryPackagesPropsParser>.Instance, conditionResolver),
+            new NugetCsprojParser(fileSystem, NullLogger<NugetCsprojParser>.Instance, conditionResolver),
+            new DotnetToolsParser(fileSystem, NullLogger<DotnetToolsParser>.Instance),
+            fileSystem,
+            NullLogger<ProjectEvaluator>.Instance
+        );
+
+        return factory
+            .CreateContext(new RepositoryConfig { RepositoryPath = InMemoryFileSystem.RepositoryPath, SubdirectoryPath = null, SourceBranchName = "main" }, [new NugetTargetFramework("net9.0")])
+            .Dependencies
+            .Select(x => $"{x.NugetPackage.GetPackageName()} {x.NugetPackage.GetVersion()!.GetSerializedVersion()}: {string.Join(';', x.TargetFrameworks.Select(targetFramework => targetFramework.TargetFramework))}");
+    }
+}

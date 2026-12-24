@@ -43,7 +43,8 @@ public class NugetDirectoryPackagesPropsParser(
         return doc
             .GetPackageDeclarations("PackageVersion")
             .AsValueEnumerable()
-            .Where(x => x.Element.Attribute("Version") is not null)
+            .Select(x => (x.Element, x.PackageName, x.DeclarationIndex, Version: ParseVersion(x.Element, x.PackageName, nugetFile)))
+            .Where(x => x.Version is not null)
             .Select(x =>
             {
                 var condition = conditionalTargetFrameworkResolver.Resolve(x.Element.GetConditionsIncludingParents(), x.PackageName);
@@ -52,7 +53,7 @@ public class NugetDirectoryPackagesPropsParser(
                     nugetFile,
                     new NugetPackageVersion(
                         x.PackageName,
-                        new NuGetVersion(x.Element.Attribute("Version")!.Value),
+                        x.Version!,
                         condition
                     ),
                     GetEffectiveTargetFrameworks(
@@ -70,11 +71,20 @@ public class NugetDirectoryPackagesPropsParser(
             .ToList();
     }
 
-    public bool HasImport(string repositoryPath, NugetFile nugetFile)
+    private NuGetVersion? ParseVersion(XElement element, string packageName, NugetFile nugetFile)
     {
-        using var stream = fileSystem.FileOpen(nugetFile.GetFullPath(repositoryPath), FileMode.Open, FileAccess.Read, FileShare.Read);
+        var versionValue = element.Attribute("Version")?.Value;
+        if (NuGetVersion.TryParse(versionValue, out var version))
+        {
+            return version;
+        }
 
-        return XDocument.Load(stream).Descendants().AsValueEnumerable().Any(x => x.Name.LocalName == "Import");
+        if (versionValue is not null && logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning("Version '{Version}' of package {PackageName} in {Path} cannot be updated", versionValue, packageName, nugetFile.RelativePath);
+        }
+
+        return null;
     }
 
     private IReadOnlyCollection<NugetTargetFramework> GetEffectiveTargetFrameworks(
