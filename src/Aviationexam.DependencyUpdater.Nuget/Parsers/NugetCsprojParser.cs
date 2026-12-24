@@ -44,33 +44,32 @@ public class NugetCsprojParser(
 
         targetFrameworks ??= ParseTargetFrameworks(doc).AsValueEnumerable().Distinct().ToList();
 
-        foreach (var packageReference in doc.Descendants().Where(e => e.Name.LocalName == "PackageReference"))
+        foreach (var (packageReference, packageId, declarationIndex) in doc.GetPackageDeclarations("PackageReference"))
         {
-            var packageId = packageReference.Attribute("Include")?.Value;
             var versionValue = packageReference.Attribute("Version")?.Value;
 
-            if (!string.IsNullOrEmpty(packageId))
+            VersionRange? version = null;
+            if (!string.IsNullOrEmpty(versionValue))
             {
-                VersionRange? version = null;
-                if (!string.IsNullOrEmpty(versionValue))
-                {
-                    version = new VersionRange(new NuGetVersion(versionValue));
-                }
-
-                var conditions = packageReference.GetConditionsIncludingParents();
-                var conditionalTargetFramework = conditionalTargetFrameworkResolver.Resolve(conditions, packageId);
-
-                var effectiveTargetFrameworks = GetEffectiveTargetFrameworks(
-                    conditionalTargetFramework,
-                    targetFrameworks
-                );
-
-                yield return new NugetDependency(
-                    nugetFile,
-                    new NugetPackageReference(packageId, version, conditionalTargetFramework),
-                    effectiveTargetFrameworks
-                );
+                version = new VersionRange(new NuGetVersion(versionValue));
             }
+
+            var conditions = packageReference.GetConditionsIncludingParents();
+            var conditionalTargetFramework = conditionalTargetFrameworkResolver.Resolve(conditions, packageId);
+
+            var effectiveTargetFrameworks = GetEffectiveTargetFrameworks(
+                conditionalTargetFramework,
+                targetFrameworks
+            );
+
+            yield return new NugetDependency(
+                nugetFile,
+                new NugetPackageReference(packageId, version, conditionalTargetFramework),
+                effectiveTargetFrameworks
+            )
+            {
+                DeclarationIndex = declarationIndex,
+            };
         }
 
         foreach (var import in doc.Descendants().Where(e => e.Name.LocalName == "Import"))

@@ -10,6 +10,12 @@ public sealed record NugetDependency(
     IReadOnlyCollection<NugetTargetFramework> TargetFrameworks
 )
 {
+    /// <summary>
+    /// Position of the declaration among the declarations of the same package in <see cref="NugetFile"/>.
+    /// Unlike the version, it stays the same on a branch that already contains an earlier update.
+    /// </summary>
+    public int DeclarationIndex { get; init; }
+
     public bool Equals(NugetDependency? other)
     {
         if (ReferenceEquals(this, other)) return true;
@@ -17,6 +23,7 @@ public sealed record NugetDependency(
 
         return NugetFile == other.NugetFile
                && NugetPackage.Equals(other.NugetPackage)
+               && DeclarationIndex == other.DeclarationIndex
                && TargetFrameworks.AsValueEnumerable().SequenceEqual(other.TargetFrameworks);
     }
 
@@ -25,6 +32,7 @@ public sealed record NugetDependency(
         var hash = new HashCode();
         hash.Add(NugetFile);
         hash.Add(NugetPackage);
+        hash.Add(DeclarationIndex);
         foreach (var mapping in TargetFrameworks)
         {
             hash.Add(mapping);

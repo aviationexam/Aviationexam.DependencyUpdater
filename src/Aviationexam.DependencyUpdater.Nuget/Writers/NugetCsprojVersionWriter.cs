@@ -1,7 +1,6 @@
 using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Interfaces;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
-using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using System.Collections.Generic;
 using System.IO;
@@ -10,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
-using ZLinq;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Writers;
 
@@ -31,12 +29,7 @@ public sealed class NugetCsprojVersionWriter(
 
         var doc = await XDocument.LoadAsync(fileStream, LoadOptions.PreserveWhitespace, cancellationToken);
 
-        // Find the matching PackageReference element, considering target frameworks
-        var versionAttribute = FindMatchingPackageReferenceAttribute(
-            doc,
-            packageName,
-            nugetUpdateCandidate.NugetDependency.TargetFrameworks
-        );
+        var versionAttribute = doc.FindVersionAttribute("PackageReference", nugetUpdateCandidate.NugetDependency);
 
         if (versionAttribute is null)
         {
@@ -74,59 +67,5 @@ public sealed class NugetCsprojVersionWriter(
         }
 
         return ESetVersion.VersionSet;
-    }
-
-    private XAttribute? FindMatchingPackageReferenceAttribute(
-        XDocument doc,
-        string packageName,
-        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
-    )
-    {
-        var packageReferenceElements = doc
-            .Descendants()
-            .AsValueEnumerable()
-            .Where(e => e.Name.LocalName == "PackageReference")
-            .Where(e => e.Attribute("Include")?.Value == packageName)
-            .ToList();
-
-        if (packageReferenceElements.Count == 0)
-        {
-            return null;
-        }
-
-        // Multiple matches - need to find the one matching the target framework
-        // Priority:
-        // 1. PackageReference element with matching Condition
-        // 2. PackageReference in ItemGroup with matching Condition
-        // 3. PackageReference without Condition (unconditional)
-
-        var targetFrameworkNames = targetFrameworks.AsValueEnumerable().Select(tf => tf.TargetFramework).ToHashSet();
-
-        foreach (var element in packageReferenceElements)
-        {
-            var conditions = element.GetConditionsIncludingParents();
-            foreach (var condition in conditions)
-            {
-                if (
-                    ConditionalTargetFrameworkResolver.TryExtractTargetFramework(condition, out var conditionalTfm)
-                    && targetFrameworkNames.Contains(conditionalTfm)
-                )
-                {
-                    return element.Attribute("Version");
-                }
-            }
-        }
-
-        foreach (var element in packageReferenceElements)
-        {
-            var conditions = element.GetConditionsIncludingParents();
-            if (conditions.Count == 0)
-            {
-                return element.Attribute("Version");
-            }
-        }
-
-        // Fallback: return the first match (shouldn't happen, but better than null)
-        return packageReferenceElements[0].Attribute("Version");
     }
 }
