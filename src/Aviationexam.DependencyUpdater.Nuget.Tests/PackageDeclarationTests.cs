@@ -143,10 +143,9 @@ public sealed class PackageDeclarationTests
             )
         );
         var fullPath = dependency.NugetFile.GetFullPath(InMemoryFileSystem.RepositoryPath);
-        var groupPackageVersions = new Dictionary<string, IDictionary<string, PackageVersion>>();
 
         return dependency.NugetFile.Type is ENugetFileType.DirectoryPackagesProps
-            ? new NugetDirectoryPackagesPropsVersionWriter(fileSystem).TrySetVersionAsync(updateCandidate, fullPath, groupPackageVersions, cancellationToken)
-            : new NugetCsprojVersionWriter(fileSystem).TrySetVersionAsync(updateCandidate, fullPath, groupPackageVersions, cancellationToken);
+            ? new NugetDirectoryPackagesPropsVersionWriter(fileSystem).TrySetVersionAsync(updateCandidate, fullPath, cancellationToken)
+            : new NugetCsprojVersionWriter(fileSystem).TrySetVersionAsync(updateCandidate, fullPath, cancellationToken);
     }
 }

@@ -4,6 +4,7 @@ using Aviationexam.DependencyUpdater.Interfaces.Repository;
 using Aviationexam.DependencyUpdater.Nuget.Configurations;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Models;
+using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Writers;
 using Microsoft.Extensions.Logging;
 using System;
@@ -35,7 +36,6 @@ public sealed class PackageUpdater(
         bool executeRestore,
         string? restoreDirectory,
         Queue<(IReadOnlyCollection<NugetUpdateCandidate> NugetUpdateCandidates, GroupEntry GroupEntry)> groupedPackagesToUpdateQueue,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersions,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -55,7 +55,6 @@ public sealed class PackageUpdater(
                 restoreDirectory,
                 groupedPackagesToUpdate.GroupEntry,
                 groupedPackagesToUpdate.NugetUpdateCandidates,
-                currentPackageVersions,
                 nugetUpdaterContext,
                 sourceRepositories,
                 cachingConfiguration,
@@ -82,7 +81,6 @@ public sealed class PackageUpdater(
         string? restoreDirectory,
         GroupEntry groupEntry,
         IReadOnlyCollection<NugetUpdateCandidate> nugetUpdateCandidates,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersions,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -106,17 +104,12 @@ public sealed class PackageUpdater(
             authorEmail: gitMetadataConfig.CommitAuthorEmail
         );
 
-        // Create a mutable copy of the current package versions for tracking updates
-        var mutablePackageVersions = new Dictionary<string, IDictionary<string, PackageVersion>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kvp in currentPackageVersions)
-        {
-            mutablePackageVersions[kvp.Key] = new Dictionary<string, PackageVersion>(kvp.Value);
-        }
+        var packageVersions = new PackageVersionSet(nugetUpdaterContext.ProjectGraph);
 
         var updatedPackages = await UpdatePackageVersionsAsync(
             gitWorkspace,
             nugetUpdateCandidates,
-            groupPackageVersions: mutablePackageVersions,
+            packageVersions,
             cancellationToken
         ).ToListAsync(cancellationToken);
 
@@ -167,7 +160,7 @@ public sealed class PackageUpdater(
     private async IAsyncEnumerable<NugetUpdateCandidate> UpdatePackageVersionsAsync(
         ISourceVersioningWorkspace gitWorkspace,
         IReadOnlyCollection<NugetUpdateCandidate> packagesToUpdate,
-        Dictionary<string, IDictionary<string, PackageVersion>> groupPackageVersions,
+        PackageVersionSet packageVersions,
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
@@ -180,14 +173,14 @@ public sealed class PackageUpdater(
         {
             if (packageToUpdate.Epoch == epoch)
             {
-                LogVersionConflict(packageToUpdate.NugetUpdateCandidate, groupPackageVersions);
+                LogVersionConflict(packageToUpdate.NugetUpdateCandidate, packageVersions);
                 continue;
             }
 
             var trySetVersion = await nugetVersionWriter.TrySetVersion(
                 packageToUpdate.NugetUpdateCandidate,
                 gitWorkspace,
-                groupPackageVersions,
+                packageVersions,
                 cancellationToken
             );
 
@@ -210,36 +203,22 @@ public sealed class PackageUpdater(
 
     private void LogVersionConflict(
         NugetUpdateCandidate nugetUpdateCandidate,
-        Dictionary<string, IDictionary<string, PackageVersion>> groupPackageVersions
+        PackageVersionSet packageVersions
     )
     {
-        if (
-            !nugetVersionWriter.IsCompatibleWithCurrentVersions(
-                nugetUpdateCandidate.PossiblePackageVersion,
-                groupPackageVersions,
-                out var conflictingPackageVersion
-            )
-        )
+        if (packageVersions.FindConflict(nugetUpdateCandidate) is { } conflict)
         {
-            // Get the conflicting versions for all target frameworks
-            var conflictingVersionStr = groupPackageVersions.TryGetValue(conflictingPackageVersion.Name, out var frameworkVersions)
-                ? nugetUpdateCandidate.NugetDependency.TargetFrameworks
-                    .AsValueEnumerable()
-                    .Select(tf => frameworkVersions.TryGetVersion(tf.TargetFramework, out var version) ? version.GetSerializedVersion() : null)
-                    .Where(version => version is not null)
-                    .Distinct()
-                    .JoinToString(", ")
-                : "unknown";
-
             if (logger.IsEnabled(LogLevel.Error))
             {
                 logger.LogError(
-                    "Cannot update '{PackageName}' to version '{Version}': it depends on '{ConflictingPackageName}' version '{ConflictingPackageVersionRequired}', but the current solution uses version '{ConflictingPackageVersionCurrent}'",
+                    "Cannot update '{PackageName}' to version '{Version}': it requires '{ConflictingPackageName}' version '{ConflictingPackageVersionRequired}', but project '{ProjectPath}' ({TargetFramework}) uses version '{ConflictingPackageVersionCurrent}'",
                     nugetUpdateCandidate.NugetDependency.NugetPackage.GetPackageName(),
                     nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion(),
-                    conflictingPackageVersion.Name,
-                    conflictingPackageVersion.Version.GetSerializedVersion(),
-                    conflictingVersionStr
+                    conflict.Required.Name,
+                    conflict.Required.Version.GetSerializedVersion(),
+                    conflict.Context.ProjectPath,
+                    conflict.Context.TargetFramework,
+                    conflict.CurrentVersion.GetSerializedVersion()
                 );
             }
         }

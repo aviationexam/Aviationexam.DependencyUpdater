@@ -476,16 +476,86 @@ public sealed class ProjectEvaluatorTests
         Assert.Equal([new(Net100, A1), new(Net100, B1)], packages);
     }
 
+    [Theory]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" PrivateAssets="all" />""", true)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" PrivateAssets="$(Visibility)" />""", true)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" PrivateAssets="all" /><PackageReference Update="A" PrivateAssets="none" />""", false)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" PrivateAssets="all" /><PackageReference Update="A" Version="2.0.0" />""", true)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0"><PrivateAssets Condition="'$(TargetFramework)' == 'net8.0'">all</PrivateAssets></PackageReference>""", false)]
+    [InlineData("""<GlobalPackageReference Include="A" Version="1.0.0" />""", true)]
+    public void Evaluate_PrivateAssets_UsesLastValue(string items, bool expected)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = "<Project><PropertyGroup><Visibility>all</Visibility></PropertyGroup></Project>",
+            [ProjectPath] = Project("net10.0", items),
+        };
+
+        // Act
+        var projects = EvaluateProjects(fileSystem);
+
+        // Assert
+        Assert.Equal(expected, Assert.Single(Assert.Single(projects).Packages.Values).IsPrivate);
+    }
+
+    [Theory]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" />""", new[] { "src/Core/Core.csproj" })]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj;../Library/Library.csproj" />""", new[] { "src/Core/Core.csproj", "src/Library/Library.csproj" })]
+    [InlineData("""<ProjectReference Include="..\*\*.csproj" Exclude="..\App\*.csproj" />""", new[] { "src/Core/Core.csproj", "src/Library/Library.csproj" })]
+    [InlineData("""<ProjectReference Include="..\**\Core.csproj" />""", new[] { "src/Core/Core.csproj" })]
+    [InlineData("""<ProjectReference Include="..\*\*.csproj" /><ProjectReference Remove="..\App\App.csproj;..\Core\Core.csproj" />""", new[] { "src/Library/Library.csproj" })]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" /><ProjectReference Update="..\Core\Core.csproj" ReferenceOutputAssembly="false" />""", new string[0])]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" ReferenceOutputAssembly="$(IsEnabled)" />""", new string[0])]
+    [InlineData("""<ProjectReference Include="..\..\..\Outside.csproj" />""", new string[0])]
+    public void Evaluate_ProjectReferences_AreAppliedLikeInMsBuild(string items, string[] expected)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = "<Project><PropertyGroup><IsEnabled>false</IsEnabled></PropertyGroup></Project>",
+            ["../Outside.csproj"] = Project("net10.0", ""),
+            ["src/Core/Core.csproj"] = Project("net10.0", ""),
+            ["src/Library/Library.csproj"] = Project("net10.0", ""),
+            [ProjectPath] = Project("net10.0", items),
+        };
+
+        // Act
+        var projects = EvaluateProjects(fileSystem);
+
+        // Assert
+        Assert.Equal(expected, Assert.Single(projects).ProjectReferences.Select(x => x.ProjectPath));
+    }
+
+    [Fact]
+    public void Evaluate_ProjectReferenceInImportedFile_UsesDirectoryOfThatFile()
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = """<Project><ItemGroup><ProjectReference Include="$(MSBuildThisFileDirectory)Shared/Shared.csproj" /></ItemGroup></Project>""",
+            ["Shared/Shared.csproj"] = Project("net10.0", ""),
+            [ProjectPath] = Project("net10.0", ""),
+        };
+
+        // Act
+        var projects = EvaluateProjects(fileSystem);
+
+        // Assert
+        Assert.Equal(["Shared/Shared.csproj"], Assert.Single(projects).ProjectReferences.Select(x => x.ProjectPath));
+    }
+
     internal static string Project(string targetFrameworks, string items) =>
         $"<Project><PropertyGroup><TargetFrameworks>{targetFrameworks}</TargetFrameworks></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
 
     internal static string CentralVersions(string items) =>
         $"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
 
-    private static IEnumerable<EvaluatedPackage> Evaluate(InMemoryFileSystem fileSystem) => new ProjectEvaluator(
-            fileSystem, NullLogger<ProjectEvaluator>.Instance, InMemoryFileSystem.RepositoryPath
-        )
-        .Evaluate(ProjectPath, [new NugetTargetFramework("net9.0")])
+    private static IReadOnlyCollection<EvaluatedProject> EvaluateProjects(InMemoryFileSystem fileSystem) => new ProjectEvaluator(
+        fileSystem, NullLogger<ProjectEvaluator>.Instance, InMemoryFileSystem.RepositoryPath
+    ).Evaluate(ProjectPath, [new NugetTargetFramework("net9.0")]);
+
+    private static IEnumerable<EvaluatedPackage> Evaluate(InMemoryFileSystem fileSystem) => EvaluateProjects(fileSystem)
         .SelectMany(x => x.Packages.Values.Select(package => new EvaluatedPackage(
             x.Context.TargetFramework,
             new Package(package.Name, package.Version),

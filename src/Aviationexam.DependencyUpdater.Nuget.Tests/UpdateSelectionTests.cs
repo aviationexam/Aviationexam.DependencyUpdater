@@ -1,6 +1,4 @@
 using Aviationexam.DependencyUpdater.Common;
-using Aviationexam.DependencyUpdater.Interfaces;
-using Aviationexam.DependencyUpdater.Interfaces.Repository;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Factories;
 using Aviationexam.DependencyUpdater.Nuget.Filtering;
@@ -10,9 +8,7 @@ using Aviationexam.DependencyUpdater.Nuget.Parsers;
 using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Services;
 using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
-using Aviationexam.DependencyUpdater.Nuget.Writers;
 using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -639,11 +635,34 @@ public sealed class UpdateSelectionTests
         );
     }
 
+    private static NugetUpdaterContext CreateContext(IReadOnlyCollection<NugetDependency> dependencies)
+    {
+        var projects = dependencies
+            .SelectMany(x => x.TargetFrameworks.Select(targetFramework => (Dependency: x, targetFramework.TargetFramework)))
+            .GroupBy(x => x.TargetFramework, x => x.Dependency)
+            .Select(x => new EvaluatedProject(
+                new ProjectContext("App.csproj", x.Key),
+                x.DistinctBy(dependency => dependency.NugetPackage.GetPackageName()).ToDictionary(
+                    dependency => dependency.NugetPackage.GetPackageName(),
+                    dependency => new ProjectPackage(
+                        dependency.NugetPackage.GetPackageName(), dependency.NugetPackage.GetVersion()!, PackageDeclaration.Create(dependency), IsReferenced: true
+                    )
+                ),
+                []
+            ))
+            .ToList();
+
+        return new NugetUpdaterContext([], dependencies)
+        {
+            ProjectGraph = new ProjectGraph(projects),
+        };
+    }
+
     private static async Task<IReadOnlyCollection<Package>> SelectUpdatesAsync(
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
         params NugetDependency[] dependencies
-    ) => await SelectUpdatesAsync(feed, ignoreEntries, new NugetUpdaterContext([], dependencies));
+    ) => await SelectUpdatesAsync(feed, ignoreEntries, CreateContext(dependencies));
 
     private static async Task<IReadOnlyCollection<Package>> SelectUpdatesAsync(
         InMemoryPackageFeed feed,
@@ -659,7 +678,7 @@ public sealed class UpdateSelectionTests
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
         params NugetDependency[] dependencies
-    ) => SelectCandidatesAsync(feed, ignoreEntries, new NugetUpdaterContext([], dependencies));
+    ) => SelectCandidatesAsync(feed, ignoreEntries, CreateContext(dependencies));
 
     private static async Task<IReadOnlyCollection<NugetUpdateCandidate>> SelectCandidatesAsync(
         InMemoryPackageFeed feed,
@@ -686,19 +705,12 @@ public sealed class UpdateSelectionTests
             TestContext.Current.CancellationToken
         );
 
-        var fileSystem = Substitute.For<IFileSystem>();
-        var writer = new NugetVersionWriter(
-            new NugetDirectoryPackagesPropsVersionWriter(fileSystem),
-            new NugetCsprojVersionWriter(fileSystem),
-            new DotnetToolsVersionWriter(fileSystem, NullLogger<DotnetToolsVersionWriter>.Instance),
-            new Optional<IPackageFeedClient>(null)
-        );
-        var currentVersions = result.CurrentPackageVersions.ToDictionary(x => x.Key, x => x.Value);
+        var packageVersions = new PackageVersionSet(context.ProjectGraph);
 
         return
         [
             .. new PackageFilterer().FilterPackagesToUpdate(result)
-                .Where(x => writer.IsCompatibleWithCurrentVersions(x.PossiblePackageVersion, currentVersions, out _)),
+                .Where(x => packageVersions.FindConflict(x) is null),
         ];
     }
 }
