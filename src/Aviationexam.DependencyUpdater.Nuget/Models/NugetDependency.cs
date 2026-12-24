@@ -16,6 +16,11 @@ public sealed record NugetDependency(
     /// </summary>
     public int DeclarationIndex { get; init; }
 
+    /// <summary>
+    /// Conditions of the declaration and its parents. They verify that <see cref="DeclarationIndex"/> still points to the same declaration.
+    /// </summary>
+    public IReadOnlyList<string>? DeclarationConditions { get; init; }
+
     public bool Equals(NugetDependency? other)
     {
         if (ReferenceEquals(this, other)) return true;

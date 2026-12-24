@@ -25,7 +25,7 @@ internal sealed class InMemoryFileSystem : IFileSystem
     public IEnumerable<string> EnumerateFiles(
         string path, string searchPattern, EnumerationOptions enumerationOptions
     ) => _files.Keys
-        .Where(x => x.StartsWith($"{path.TrimEnd('/')}/", StringComparison.Ordinal))
+        .Where(x => x.StartsWith(Path.GetFullPath($"{path}/"), StringComparison.Ordinal))
         .Where(x => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(searchPattern, Path.GetFileName(x)))
         .Order(StringComparer.Ordinal);
 
@@ -38,7 +38,7 @@ internal sealed class InMemoryFileSystem : IFileSystem
         return new FileStream(_files[path], content => _files[path] = content);
     }
 
-    private static string GetFullPath(string relativePath) => $"{RepositoryPath}/{relativePath}";
+    private static string GetFullPath(string relativePath) => Path.GetFullPath($"{RepositoryPath}/{relativePath}");
 
     private sealed class FileStream : MemoryStream
     {

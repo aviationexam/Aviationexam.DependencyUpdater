@@ -64,6 +64,7 @@ public class NugetDirectoryPackagesPropsParser(
                 )
                 {
                     DeclarationIndex = x.DeclarationIndex,
+                    DeclarationConditions = x.Element.GetConditionsIncludingParents(),
                 };
             })
             .ToList();

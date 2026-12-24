@@ -69,6 +69,7 @@ public class NugetCsprojParser(
             )
             {
                 DeclarationIndex = declarationIndex,
+                DeclarationConditions = conditions,
             };
         }
 

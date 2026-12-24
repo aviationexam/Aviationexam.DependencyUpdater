@@ -32,14 +32,24 @@ public static class PackageDeclarationExtensions
         }
     }
 
+    /// <summary>
+    /// Finds the version of the declaration the dependency was parsed from.
+    /// When a branch has the declarations in a different order, the only one with the same conditions is used.
+    /// </summary>
     public static XAttribute? FindVersionAttribute(
         this XDocument document,
         string elementName,
         NugetDependency dependency
-    ) => document.GetPackageDeclarations(elementName)
-        .FirstOrDefault(x =>
-            string.Equals(x.PackageName, dependency.NugetPackage.GetPackageName(), StringComparison.OrdinalIgnoreCase)
-            && x.DeclarationIndex == dependency.DeclarationIndex
-        )
-        .Element?.Attribute("Version");
+    )
+    {
+        var declarations = document.GetPackageDeclarations(elementName)
+            .Where(x => string.Equals(x.PackageName, dependency.NugetPackage.GetPackageName(), StringComparison.OrdinalIgnoreCase))
+            .Where(x => dependency.DeclarationConditions is not { } conditions || x.Element.GetConditionsIncludingParents().SequenceEqual(conditions))
+            .ToList();
+
+        var element = declarations.FirstOrDefault(x => x.DeclarationIndex == dependency.DeclarationIndex).Element
+                      ?? (declarations.Count == 1 ? declarations[0].Element : null);
+
+        return element?.Attribute("Version");
+    }
 }

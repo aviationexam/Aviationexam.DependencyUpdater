@@ -7,6 +7,7 @@ using Aviationexam.DependencyUpdater.Nuget.Writers;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -17,70 +18,121 @@ namespace Aviationexam.DependencyUpdater.Nuget.Tests;
 /// </summary>
 public sealed class PackageDeclarationTests
 {
-    private const string FileName = "Directory.Packages.props";
+    private const string PropsFile = "Directory.Packages.props";
+    private const string ProjectFile = "Project.csproj";
+    private const string Net8 = "'$(TargetFramework)' == 'net8.0'";
+    private const string Net10 = "'$(TargetFramework)' == 'net10.0'";
 
     [Theory]
-    [InlineData("'$(MSBuildProjectName)' != 'Legacy'", "'$(MSBuildProjectName)' == 'Legacy'")]
-    [InlineData("'$(TargetFramework)' == 'net8.0'", "'$(TargetFramework)' != 'net8.0'")]
-    [InlineData("'$(TargetFramework)' == 'net10.0'", "'$(TargetFramework)' == 'net8.0'")]
-    public async Task Update_ChangesOnlyItsOwnDeclaration(string firstCondition, string secondCondition)
+    [InlineData(PropsFile, "'$(MSBuildProjectName)' != 'Legacy'", "'$(MSBuildProjectName)' == 'Legacy'")]
+    [InlineData(PropsFile, "'$(TargetFramework)' == 'net8.0'", "'$(TargetFramework)' != 'net8.0'")]
+    [InlineData(PropsFile, Net10, Net8)]
+    [InlineData(ProjectFile, "'$(Configuration)' != 'Legacy'", "'$(Configuration)' == 'Legacy'")]
+    [InlineData(ProjectFile, "'$(TargetFramework)' == 'net8.0'", "'$(TargetFramework)' != 'net8.0'")]
+    [InlineData(ProjectFile, Net10, Net8)]
+    public async Task Update_ChangesOnlyItsOwnDeclaration(string fileName, string firstCondition, string secondCondition)
     {
         // Arrange
-        var fileSystem = new InMemoryFileSystem { [FileName] = Props(firstCondition, "10.0.0", secondCondition, "8.0.0") };
-        var dependency = Parse(fileSystem).Last();
+        var fileSystem = new InMemoryFileSystem { [fileName] = Content(fileName, firstCondition, "10.0.0", secondCondition, "8.0.0") };
+        var dependency = Parse(fileSystem, fileName).Last();
 
         // Act
-        var result = await WriteAsync(fileSystem, dependency, "8.0.6");
+        var result = await WriteAsync(fileSystem, dependency, "8.0.6", TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(ESetVersion.VersionSet, result);
-        Assert.Equal(Props(firstCondition, "10.0.0", secondCondition, "8.0.6"), fileSystem[FileName]);
+        Assert.Equal(Content(fileName, firstCondition, "10.0.0", secondCondition, "8.0.6"), fileSystem[fileName]);
+    }
+
+    [Theory]
+    [InlineData(PropsFile)]
+    [InlineData(ProjectFile)]
+    public async Task Update_OnBranchWithEarlierUpdate_ChangesTheSameDeclaration(string fileName)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem { [fileName] = Content(fileName, Net10, "10.0.0", Net8, "8.0.0") };
+        var dependency = Parse(fileSystem, fileName).Last();
+        fileSystem[fileName] = Content(fileName, Net10, "10.0.0", Net8, "8.0.5");
+
+        // Act
+        await WriteAsync(fileSystem, dependency, "8.0.6", TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(Content(fileName, Net10, "10.0.0", Net8, "8.0.6"), fileSystem[fileName]);
+    }
+
+    [Theory]
+    [InlineData(PropsFile)]
+    [InlineData(ProjectFile)]
+    public async Task Update_OnBranchWithDifferentOrder_ChangesTheSameDeclaration(string fileName)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem { [fileName] = Content(fileName, Net10, "10.0.0", Net8, "8.0.0") };
+        var dependency = Parse(fileSystem, fileName).Last();
+        fileSystem[fileName] = Content(fileName, Net8, "8.0.0", Net10, "10.0.0");
+
+        // Act
+        await WriteAsync(fileSystem, dependency, "8.0.6", TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(Content(fileName, Net8, "8.0.6", Net10, "10.0.0"), fileSystem[fileName]);
     }
 
     [Fact]
-    public async Task Update_OnBranchWithEarlierUpdate_ChangesTheSameDeclaration()
+    public async Task Update_DeclarationIsNotOnBranch_ChangesNothing()
     {
         // Arrange
-        const string first = "'$(TargetFramework)' == 'net10.0'";
-        const string second = "'$(TargetFramework)' == 'net8.0'";
-        var fileSystem = new InMemoryFileSystem { [FileName] = Props(first, "10.0.0", second, "8.0.0") };
-        var dependency = Parse(fileSystem).Last();
-        fileSystem[FileName] = Props(first, "10.0.0", second, "8.0.5");
+        var fileSystem = new InMemoryFileSystem { [PropsFile] = Content(PropsFile, Net10, "10.0.0", Net8, "8.0.0") };
+        var dependency = Parse(fileSystem, PropsFile).Last();
+        var branchContent = Content(PropsFile, Net10, "10.0.0", "'$(TargetFramework)' == 'net9.0'", "9.0.0");
+        fileSystem[PropsFile] = branchContent;
 
         // Act
-        await WriteAsync(fileSystem, dependency, "8.0.6");
+        var result = await WriteAsync(fileSystem, dependency, "8.0.6", TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Props(first, "10.0.0", second, "8.0.6"), fileSystem[FileName]);
+        Assert.Equal(ESetVersion.VersionNotSet, result);
+        Assert.Equal(branchContent, fileSystem[PropsFile]);
     }
 
-    private static string Props(string firstCondition, string firstVersion, string secondCondition, string secondVersion) =>
-        $"""
-         <Project>
-           <ItemGroup Condition="{firstCondition}">
-             <PackageVersion Include="A" Version="{firstVersion}" />
-           </ItemGroup>
-           <ItemGroup Condition="{secondCondition}">
-             <PackageVersion Include="A" Version="{secondVersion}" />
-           </ItemGroup>
-         </Project>
-         """.ReplaceLineEndings("\n");
+    private static string Content(string fileName, string firstCondition, string firstVersion, string secondCondition, string secondVersion)
+    {
+        var element = fileName is PropsFile ? "PackageVersion" : "PackageReference";
 
-    private static IEnumerable<NugetDependency> Parse(InMemoryFileSystem fileSystem) => new NugetDirectoryPackagesPropsParser(
-        fileSystem,
-        NullLogger<NugetDirectoryPackagesPropsParser>.Instance,
-        new ConditionalTargetFrameworkResolver(NullLogger<ConditionalTargetFrameworkResolver>.Instance)
-    ).Parse(
-        InMemoryFileSystem.RepositoryPath,
-        new NugetFile(FileName, ENugetFileType.DirectoryPackagesProps),
-        new Dictionary<string, IReadOnlyCollection<NugetTargetFramework>>(),
-        [new NugetTargetFramework("net8.0"), new NugetTargetFramework("net10.0")]
-    );
+        return $"""
+                <Project>
+                  <ItemGroup Condition="{firstCondition}">
+                    <{element} Include="A" Version="{firstVersion}" />
+                  </ItemGroup>
+                  <ItemGroup Condition="{secondCondition}">
+                    <{element} Include="A" Version="{secondVersion}" />
+                  </ItemGroup>
+                </Project>
+                """.ReplaceLineEndings("\n");
+    }
+
+    private static IEnumerable<NugetDependency> Parse(InMemoryFileSystem fileSystem, string fileName)
+    {
+        var conditionResolver = new ConditionalTargetFrameworkResolver(NullLogger<ConditionalTargetFrameworkResolver>.Instance);
+
+        return fileName is PropsFile
+            ? new NugetDirectoryPackagesPropsParser(fileSystem, NullLogger<NugetDirectoryPackagesPropsParser>.Instance, conditionResolver).Parse(
+                InMemoryFileSystem.RepositoryPath,
+                new NugetFile(fileName, ENugetFileType.DirectoryPackagesProps),
+                new Dictionary<string, IReadOnlyCollection<NugetTargetFramework>>(),
+                [new NugetTargetFramework("net8.0"), new NugetTargetFramework("net10.0")]
+            )
+            : new NugetCsprojParser(fileSystem, NullLogger<NugetCsprojParser>.Instance, conditionResolver).Parse(
+                InMemoryFileSystem.RepositoryPath,
+                new NugetFile(fileName, ENugetFileType.Csproj)
+            );
+    }
 
     private static Task<ESetVersion> WriteAsync(
-        InMemoryFileSystem fileSystem, NugetDependency dependency, string version
-    ) => new NugetDirectoryPackagesPropsVersionWriter(fileSystem).TrySetVersionAsync(
-        new NugetUpdateCandidate(
+        InMemoryFileSystem fileSystem, NugetDependency dependency, string version, CancellationToken cancellationToken
+    )
+    {
+        var updateCandidate = new NugetUpdateCandidate(
             dependency,
             new PossiblePackageVersion(
                 new PackageVersionWithDependencySets(InMemoryPackageFeed.Version(version))
@@ -89,9 +141,12 @@ public sealed class PackageDeclarationTests
                 },
                 []
             )
-        ),
-        $"{InMemoryFileSystem.RepositoryPath}/{FileName}",
-        new Dictionary<string, IDictionary<string, PackageVersion>>(),
-        TestContext.Current.CancellationToken
-    );
+        );
+        var fullPath = dependency.NugetFile.GetFullPath(InMemoryFileSystem.RepositoryPath);
+        var groupPackageVersions = new Dictionary<string, IDictionary<string, PackageVersion>>();
+
+        return dependency.NugetFile.Type is ENugetFileType.DirectoryPackagesProps
+            ? new NugetDirectoryPackagesPropsVersionWriter(fileSystem).TrySetVersionAsync(updateCandidate, fullPath, groupPackageVersions, cancellationToken)
+            : new NugetCsprojVersionWriter(fileSystem).TrySetVersionAsync(updateCandidate, fullPath, groupPackageVersions, cancellationToken);
+    }
 }
