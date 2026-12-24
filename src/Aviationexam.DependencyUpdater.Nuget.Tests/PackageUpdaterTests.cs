@@ -4,13 +4,16 @@ using Aviationexam.DependencyUpdater.Interfaces.Repository;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Aviationexam.DependencyUpdater.Nuget.Services;
+using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
 using Aviationexam.DependencyUpdater.Nuget.Writers;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NuGet.Versioning;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
+using static Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure.TestPackages;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Tests;
 
@@ -70,7 +73,7 @@ public sealed class PackageUpdaterTests
             executeRestore: true,
             restoreDirectory: null,
             groups,
-            new Dictionary<(Package, NugetTargetFramework), IReadOnlyCollection<Package>>(),
+            new Dictionary<(Package, NugetTargetFramework), IReadOnlyCollection<PackageDependencyInfo>>(),
             new NugetUpdaterContext([], [dependency]),
             new Dictionary<NugetSource, NugetSourceRepository>(),
             new() { MaxCacheAge = null },
@@ -83,5 +86,84 @@ public sealed class PackageUpdaterTests
         workspace.DidNotReceive().Push(Arg.Any<string?>());
         Assert.Equal(nameof(IRepositoryClient.GetPullRequestForBranchAsync), Assert.Single(repositoryClient.ReceivedCalls()).GetMethodInfo().Name);
         Assert.Equal(existingPullRequestId is null ? [] : new[] { existingPullRequestId }, trackedIds);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessPackageUpdatesAsync_DeclarationIsMissingOnBranch_PublishesNothing(bool isMissing)
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        const string propsFile = "Directory.Packages.props";
+        var fileSystem = new InMemoryFileSystem
+        {
+            [propsFile] = $"""
+                <Project>
+                  <ItemGroup>
+                    <PackageVersion Include="A" Version="1.0.0" />
+                    {(isMissing ? "" : """<PackageVersion Include="B" Version="1.0.0" />""")}
+                  </ItemGroup>
+                </Project>
+                """,
+        };
+        var workspace = Substitute.For<ISourceVersioningWorkspace>();
+        workspace.GetBranchName().Returns("dependency-updater/nuget/group");
+        workspace.GetWorkspaceDirectory().Returns(InMemoryFileSystem.RepositoryPath);
+        workspace.IsPathInsideRepository(Arg.Any<string>()).Returns(true);
+        workspace.HasUncommitedChanges().Returns(true);
+        var sourceVersioning = Substitute.For<ISourceVersioning>();
+        sourceVersioning.CreateWorkspace(Arg.Any<GitCredentialsConfiguration>(), Arg.Any<string>(), "main", Arg.Any<string>(), Arg.Any<string>()).Returns(workspace);
+
+        var updater = new PackageUpdater(
+            new NugetVersionWriter(
+                new NugetDirectoryPackagesPropsVersionWriter(fileSystem),
+                new NugetCsprojVersionWriter(fileSystem),
+                new DotnetToolsVersionWriter(fileSystem, NullLogger<DotnetToolsVersionWriter>.Instance),
+                new Optional<IPackageFeedClient>(null)
+            ),
+            new NugetCli(NullLogger<NugetCli>.Instance),
+            Substitute.For<IRepositoryClient>(),
+            new ReleaseNotesCollector(Substitute.For<INugetReleaseNotesFetcher>(), NullLogger<ReleaseNotesCollector>.Instance),
+            NullLogger<PackageUpdater>.Instance
+        );
+        NugetUpdateCandidate[] candidates =
+        [
+            .. new[] { Package("A", 2, 0, 0), Package("B", 2, 0, 0) }.Select(x => new NugetUpdateCandidate(
+                Uses(Package(x.Name, 1, 0, 0), Net100),
+                new PossiblePackageVersion(
+                    new PackageVersionWithDependencySets(x.Version)
+                    {
+                        DependencySets = new Dictionary<EPackageSource, IReadOnlyCollection<DependencySet>>(),
+                    },
+                    []
+                )
+            )),
+        ];
+        var groups = new Queue<(IReadOnlyCollection<NugetUpdateCandidate>, GroupEntry)>();
+        groups.Enqueue((candidates, new GroupEntry("group", [])));
+
+        // Act
+        await updater.ProcessPackageUpdatesAsync(
+            sourceVersioning,
+            new() { RepositoryPath = "repo", SourceBranchName = "main", SubdirectoryPath = null },
+            new() { NugetFeedAuthentications = [] },
+            new(),
+            new() { CommitAuthor = "Updater", CommitAuthorEmail = "updater@example.org", Labels = [], Reviewers = [], UpdateSubmodules = [] },
+            executeRestore: false,
+            restoreDirectory: null,
+            groups,
+            new Dictionary<(Package, NugetTargetFramework), IReadOnlyCollection<PackageDependencyInfo>>(),
+            new NugetUpdaterContext([], [.. candidates.Select(x => x.NugetDependency)]),
+            new Dictionary<NugetSource, NugetSourceRepository>(),
+            new() { MaxCacheAge = null },
+            "nuget",
+            cancellationToken
+        );
+
+        // Assert
+        var expectedCalls = isMissing ? 0 : 1;
+        workspace.Received(expectedCalls).CommitChanges(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+        workspace.Received(expectedCalls).Push(Arg.Any<string?>());
     }
 }

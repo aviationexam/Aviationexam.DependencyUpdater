@@ -247,7 +247,7 @@ public sealed class ProjectGraphTests
     }
 
     private static PackageVersionSet CreateVersionSet(ProjectGraph graph) => new(
-        graph, new Dictionary<(Package, NugetTargetFramework), IReadOnlyCollection<Package>>()
+        graph, new Dictionary<(Package, NugetTargetFramework), IReadOnlyCollection<PackageDependencyInfo>>()
     );
 
     /// <summary>
