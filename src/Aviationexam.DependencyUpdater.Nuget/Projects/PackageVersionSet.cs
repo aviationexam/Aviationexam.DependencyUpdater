@@ -9,7 +9,8 @@ namespace Aviationexam.DependencyUpdater.Nuget.Projects;
 /// Tracks the versions changed by one group of updates, and checks further updates against them.
 /// </summary>
 public sealed class PackageVersionSet(
-    ProjectGraph projectGraph
+    ProjectGraph projectGraph,
+    IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<Package>> packageDependencies
 )
 {
     private readonly Dictionary<PackageDeclaration, PackageVersion> _updatedVersions = [];
@@ -18,7 +19,7 @@ public sealed class PackageVersionSet(
         _updatedVersions[PackageDeclaration.Create(candidate.NugetDependency)] = candidate.PossiblePackageVersion.PackageVersion;
 
     /// <summary>
-    /// Finds a project that uses a lower version of a package than the update requires.
+    /// Finds a project that uses a lower version of a package than the update requires, directly or through its dependencies.
     /// </summary>
     public VersionConflict? FindConflict(NugetUpdateCandidate candidate)
     {
@@ -26,31 +27,49 @@ public sealed class PackageVersionSet(
 
         foreach (var node in projectGraph.GetNodes(declaration))
         {
-            var updatedPackage = node.Packages[declaration.PackageName];
-            var dependencies = candidate.PossiblePackageVersion.CompatibleDependencySets
-                .Where(x => x.TargetFramework == node.Context.TargetFramework)
-                .SelectMany(x => x.Packages);
+            var targetFramework = new NugetTargetFramework(node.Context.TargetFramework);
+            var updatedPackageDepth = node.Packages[declaration.PackageName].Depth;
+            var visitedPackages = new HashSet<Package>();
+            var requiredPackages = new Queue<(Package Package, int Distance)>(
+                candidate.PossiblePackageVersion.CompatibleDependencySets
+                    .Where(x => x.TargetFramework == targetFramework.TargetFramework)
+                    .SelectMany(x => x.Packages)
+                    .Where(x => x.MinVersion is not null)
+                    .Select(x => (new Package(x.Id, x.MinVersion!), 1))
+            );
 
-            foreach (var dependency in dependencies)
+            while (requiredPackages.TryDequeue(out var requiredPackage))
             {
+                var (package, distance) = requiredPackage;
+                if (!visitedPackages.Add(package))
+                {
+                    continue;
+                }
+
                 if (
-                    dependency.MinVersion is { } minVersion
-                    && node.Packages.TryGetValue(dependency.Id, out var restoredPackage)
-                    && IsNearerThanDependenciesOf(restoredPackage, updatedPackage)
-                    && GetVersion(restoredPackage) is var currentVersion
-                    && minVersion > currentVersion
+                    node.Packages.TryGetValue(package.Name, out var restoredPackage)
+                    && (restoredPackage.Depth is null || updatedPackageDepth is null || restoredPackage.Depth < updatedPackageDepth + distance)
                 )
                 {
-                    return new VersionConflict(node.Context, new Package(dependency.Id, minVersion), currentVersion);
+                    var currentVersion = GetVersion(restoredPackage);
+                    if (package.Version > currentVersion)
+                    {
+                        return new VersionConflict(node.Context, package, currentVersion);
+                    }
+
+                    // The project uses its own version, so the dependencies of the required version are not restored
+                    continue;
+                }
+
+                foreach (var dependency in packageDependencies.GetValueOrDefault((package, targetFramework)) ?? [])
+                {
+                    requiredPackages.Enqueue((dependency, distance + 1));
                 }
             }
         }
 
         return null;
     }
-
-    private static bool IsNearerThanDependenciesOf(RestoredPackage package, RestoredPackage updatedPackage) =>
-        package.Depth is null || updatedPackage.Depth is null || package.Depth <= updatedPackage.Depth;
 
     private PackageVersion GetVersion(RestoredPackage restoredPackage) =>
         restoredPackage.Package.Declaration is { } declaration && _updatedVersions.TryGetValue(declaration, out var updatedVersion)
