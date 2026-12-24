@@ -29,6 +29,7 @@ public sealed class NugetContextFactory(
         var csprojDependencies = nugetFinder.GetAllCsprojFiles(repositoryConfig)
             .AsValueEnumerable()
             .SelectMany(x => nugetCsprojParser.Parse(repositoryConfig.RepositoryPath, x))
+            .Select(x => x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x)
             .ToList();
 
         var dotnetToolsDependencies = nugetFinder.GetDotnetTools(repositoryConfig)

@@ -41,8 +41,7 @@ public sealed class PackageUpdaterTests
                 new NugetDirectoryPackagesPropsVersionWriter(fileSystem),
                 new NugetCsprojVersionWriter(fileSystem),
                 new DotnetToolsVersionWriter(fileSystem, NullLogger<DotnetToolsVersionWriter>.Instance),
-                new Optional<IPackageFeedClient>(null),
-                new TargetFrameworksResolver()
+                new Optional<IPackageFeedClient>(null)
             ),
             new NugetCli(NullLogger<NugetCli>.Instance),
             repositoryClient,

@@ -49,7 +49,7 @@ public sealed class DependencyAnalyzer(
 
         var packageFlags = processingResult.PackageFlags;
         var dependenciesToCheck = processingResult.DependenciesToCheck;
-        var dependenciesToRevisit = new Stack<(Package Package, IReadOnlyCollection<Package> Dependencies)>();
+        var dependentPackages = new Dictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>>();
 
         // Process dependencies to check
         await ProcessDependenciesToCheckAsync(
@@ -59,13 +59,12 @@ public sealed class DependencyAnalyzer(
             dependenciesToCheck,
             sourceRepositories,
             nugetUpdaterContext,
-            dependenciesToRevisit,
+            dependentPackages,
             cachingConfiguration,
             cancellationToken
         );
 
-        // Process dependencies to revisit
-        ProcessDependenciesToRevisit(dependenciesToRevisit, packageFlags);
+        ResolveUnknownFlags(dependentPackages, packageFlags);
 
         return new DependencyAnalysisResult(
             possiblePackageVersionsResult.DependencyToUpdate,
@@ -84,7 +83,6 @@ public sealed class DependencyAnalyzer(
     {
         var dependencies = nugetUpdaterContext.MapSourceToDependency(logger);
         var results = new ConcurrentBag<KeyValuePair<UpdateCandidate, IReadOnlyCollection<PossiblePackageVersion>>>();
-        var currentVersions = new ConcurrentBag<KeyValuePair<string, IDictionary<string, PackageVersion>>>();
 
         // Limit parallelism to avoid overwhelming system resources
         var parallelOptions = new ParallelOptions
@@ -126,23 +124,6 @@ public sealed class DependencyAnalyzer(
 
                 var currentVersion = versions.AsValueEnumerable().SingleOrDefault(x => dependencyVersion is not null && dependencyVersion == x);
 
-                if (currentVersion?.DependencySets is { } dependencySets)
-                {
-                    currentVersions.Add(KeyValuePair.Create<string, IDictionary<string, PackageVersion>>(
-                        dependencyName,
-                        GetPreferredDependencySets(
-                                dependencySets,
-                                dependency.TargetFrameworks
-                            )
-                            .AsValueEnumerable()
-                            .Select(x => x.TargetFramework)
-                            .ToDictionary(
-                                x => x,
-                                _ => dependencyVersion!
-                            )
-                    ));
-                }
-
                 if (futureVersions.Count == 0)
                 {
                     if (logger.IsEnabled(LogLevel.Debug))
@@ -174,16 +155,44 @@ public sealed class DependencyAnalyzer(
             results.AsValueEnumerable()
                 .OrderBy(r => r.Key.NugetDependency.NugetPackage.GetPackageName())
                 .ToDictionary(),
-            currentVersions.AsValueEnumerable()
-                .GroupBy(x => x.Key)
-                .ToDictionary(
-                    g => g.Key,
-                    IDictionary<string, PackageVersion> (g) => g.AsValueEnumerable()
-                        .SelectMany(x => x.Value)
-                        .DistinctBy(x => x.Key)
-                        .ToDictionary(x => x.Key, x => x.Value)
-                )
+            GetCurrentPackageVersions(nugetUpdaterContext.Dependencies)
         );
+    }
+
+    /// <summary>
+    /// Maps each package to the version declared for each target framework.
+    /// When declarations disagree, the lowest version wins, because it is the hardest one to satisfy.
+    /// </summary>
+    private static IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> GetCurrentPackageVersions(
+        IReadOnlyCollection<NugetDependency> dependencies
+    )
+    {
+        var currentPackageVersions = new Dictionary<string, IDictionary<string, PackageVersion>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var dependency in dependencies)
+        {
+            if (dependency.NugetPackage.GetVersion() is not { } version)
+            {
+                continue;
+            }
+
+            var packageName = dependency.NugetPackage.GetPackageName();
+            if (!currentPackageVersions.TryGetValue(packageName, out var frameworkVersions))
+            {
+                frameworkVersions = new Dictionary<string, PackageVersion>();
+                currentPackageVersions[packageName] = frameworkVersions;
+            }
+
+            foreach (var targetFramework in dependency.TargetFrameworks.AsValueEnumerable().Select(x => x.TargetFramework))
+            {
+                if (!frameworkVersions.TryGetValue(targetFramework, out var knownVersion) || version < knownVersion)
+                {
+                    frameworkVersions[targetFramework] = version;
+                }
+            }
+        }
+
+        return currentPackageVersions;
     }
 
     private IReadOnlyCollection<DependencySet> GetPreferredDependencySets(
@@ -197,10 +206,7 @@ public sealed class DependencyAnalyzer(
             EPackageSource.Fallback => 1,
             _ => throw new ArgumentOutOfRangeException(nameof(x.Key), x.Key, null),
         })
-        .Select(x => targetFrameworksResolver.GetCompatibleDependencySets(
-            x.Value,
-            targetFrameworks
-        ).AsValueEnumerable().ToList())
+        .Select(x => targetFrameworksResolver.GetNearestDependencySets(x.Value, targetFrameworks))
         .FirstOrDefault() ?? [];
 
 
@@ -211,22 +217,29 @@ public sealed class DependencyAnalyzer(
         Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)> dependenciesToCheck,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         NugetUpdaterContext context,
-        Stack<(Package Package, IReadOnlyCollection<Package> Dependencies)> dependenciesToRevisit,
+        IDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
     )
     {
+        // The same package is checked once per target framework
+        var packagesMetadata = new Dictionary<Package, PackageVersionWithDependencySets?>();
+
         while (dependenciesToCheck.TryDequeue(out var item))
         {
             var (package, targetFrameworks) = item;
 
-            var packageMetadata = await dependencyVersionsFetcher.FetchPackageMetadataAsync(
-                package,
-                [.. context.GetSourcesForPackage(package.Name, logger)],
-                sourceRepositories,
-                cachingConfiguration,
-                cancellationToken
-            );
+            if (!packagesMetadata.TryGetValue(package, out var packageMetadata))
+            {
+                packageMetadata = await dependencyVersionsFetcher.FetchPackageMetadataAsync(
+                    package,
+                    [.. context.GetSourcesForPackage(package.Name, logger)],
+                    sourceRepositories,
+                    cachingConfiguration,
+                    cancellationToken
+                );
+                packagesMetadata.Add(package, packageMetadata);
+            }
 
             if (packageMetadata is not null)
             {
@@ -238,7 +251,7 @@ public sealed class DependencyAnalyzer(
                     packageMetadata,
                     packageFlags,
                     dependenciesToCheck,
-                    dependenciesToRevisit
+                    dependentPackages
                 );
             }
         }
@@ -252,57 +265,77 @@ public sealed class DependencyAnalyzer(
         PackageVersionWithDependencySets packageVersion,
         IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> packageFlags,
         Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)> dependenciesToCheck,
-        Stack<(Package Package, IReadOnlyCollection<Package> Dependencies)> dependenciesToRevisit
+        IDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages
     )
     {
-        var compatiblePackageDependencyGroups = GetPreferredDependencySets(
-            packageVersion.DependencySets, targetFrameworks
-        );
+        foreach (var dependencySet in GetPreferredDependencySets(packageVersion.DependencySets, targetFrameworks))
+        {
+            var dependencies = dependencyUpdateProcessor.ProcessDependencySet(
+                ignoreResolver,
+                currentPackageVersionsPerTargetFramework,
+                packageFlags,
+                dependenciesToCheck,
+                dependencySet
+            );
 
-        dependenciesToRevisit.Push((package, [
-            .. compatiblePackageDependencyGroups
-                .AsValueEnumerable()
-                .SelectMany(compatiblePackageDependencyGroup => dependencyUpdateProcessor.ProcessDependencySet(
-                    ignoreResolver,
-                    currentPackageVersionsPerTargetFramework,
-                    packageFlags,
-                    dependenciesToCheck,
-                    compatiblePackageDependencyGroup
-                )),
-        ]));
+            foreach (var dependency in dependencies)
+            {
+                var key = (dependency, new NugetTargetFramework(dependencySet.TargetFramework));
+                if (!dependentPackages.TryGetValue(key, out var dependents))
+                {
+                    dependents = [];
+                    dependentPackages[key] = dependents;
+                }
+
+                dependents.Add(package);
+            }
+        }
     }
 
-    private void ProcessDependenciesToRevisit(
-        Stack<(Package Package, IReadOnlyCollection<Package> Dependencies)> dependenciesToRevisit,
+    /// <summary>
+    /// Marks every package that reaches an ignored dependency in the same target framework, and all remaining packages as valid.
+    /// </summary>
+    private static void ResolveUnknownFlags(
+        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages,
         IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> packageFlags
     )
     {
-        while (dependenciesToRevisit.TryPop(out var item))
-        {
-            var (package, dependencies) = item;
+        var ignoredPackages = new Queue<(Package Package, NugetTargetFramework TargetFramework)>(
+            packageFlags.AsValueEnumerable()
+                .SelectMany(x => x.Value.AsValueEnumerable()
+                    .Where(f => f.Value is EDependencyFlag.ContainsIgnoredDependency)
+                    .Select(f => (x.Key, f.Key))
+                    .ToList()
+                )
+                .ToList()
+        );
 
-            if (!packageFlags.TryGetValue(package, out var frameworkFlags))
+        while (ignoredPackages.TryDequeue(out var ignoredPackage))
+        {
+            if (!dependentPackages.TryGetValue(ignoredPackage, out var dependents))
             {
                 continue;
             }
 
-            // Update flags for each target framework
+            foreach (var dependent in dependents)
+            {
+                var frameworkFlags = packageFlags[dependent];
+                if (frameworkFlags[ignoredPackage.TargetFramework] is EDependencyFlag.Unknown)
+                {
+                    frameworkFlags[ignoredPackage.TargetFramework] = EDependencyFlag.ContainsIgnoredDependency;
+                    ignoredPackages.Enqueue((dependent, ignoredPackage.TargetFramework));
+                }
+            }
+        }
+
+        foreach (var frameworkFlags in packageFlags.Values)
+        {
             foreach (var (targetFramework, flag) in frameworkFlags)
             {
-                if (flag is not EDependencyFlag.Unknown)
+                if (flag is EDependencyFlag.Unknown)
                 {
-                    continue;
+                    frameworkFlags[targetFramework] = EDependencyFlag.Valid;
                 }
-
-                var isIgnored = dependencies.AsValueEnumerable().Any(dependency =>
-                    packageFlags.TryGetValue(dependency, out var dependencyFrameworkFlags)
-                    && dependencyFrameworkFlags.TryGetCompatibleFramework(targetFramework, out var dependencyFlag)
-                    && dependencyFlag is EDependencyFlag.ContainsIgnoredDependency
-                );
-
-                frameworkFlags[targetFramework] = isIgnored
-                    ? EDependencyFlag.ContainsIgnoredDependency
-                    : EDependencyFlag.Valid;
             }
         }
     }

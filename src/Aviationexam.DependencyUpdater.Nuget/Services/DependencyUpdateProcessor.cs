@@ -32,14 +32,6 @@ public sealed class DependencyUpdateProcessor(
                 var currentPackage = new Package(dependency.NugetDependency.NugetPackage.GetPackageName(), currentVersion);
                 var frameworkFlags = GetOrInitializeFrameworkFlags(packageFlags, currentPackage);
 
-                foreach (var dependencySets in dependency.CurrentVersion?.DependencySets.Values ?? [])
-                {
-                    foreach (var (targetFramework, _) in dependencySets)
-                    {
-                        frameworkFlags[new NugetTargetFramework(targetFramework)] = EDependencyFlag.Valid;
-                    }
-                }
-
                 foreach (var targetFramework in dependency.NugetDependency.TargetFrameworks)
                 {
                     frameworkFlags[targetFramework] = EDependencyFlag.Valid;
@@ -176,7 +168,6 @@ public sealed class DependencyUpdateProcessor(
         NugetTargetFramework targetFramework
     )
     {
-        // Check if this package is already at the correct version for this target framework
         if (
             IsAtCorrectVersion(
                 currentPackageVersionsPerTargetFramework,
@@ -210,6 +201,6 @@ public sealed class DependencyUpdateProcessor(
         PackageVersion expectedVersion,
         NugetTargetFramework targetFramework
     ) => currentPackageVersionsPerTargetFramework.TryGetValue(packageId, out var frameworkVersions)
-         && frameworkVersions.TryGetCompatibleFramework(targetFramework, out var currentVersion)
+         && frameworkVersions.TryGetValue(targetFramework.TargetFramework, out var currentVersion)
          && currentVersion == expectedVersion;
 }
