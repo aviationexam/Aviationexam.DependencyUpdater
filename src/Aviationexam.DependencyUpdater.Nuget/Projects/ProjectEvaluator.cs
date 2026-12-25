@@ -4,6 +4,7 @@ using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Microsoft.Extensions.Logging;
+using NuGet.Frameworks;
 using NuGet.Versioning;
 using System;
 using System.Collections.Generic;
@@ -244,9 +245,20 @@ public sealed partial class ProjectEvaluator(
         EvaluateFile(FindFileAbove(projectDirectory, "Directory.Build.props"));
         EvaluateFile(FindDirectoryPackagesProps());
         EvaluateFile(projectPath);
+        SetFrameworkProperties();
         EvaluateFile(FindFileAbove(projectDirectory, "Directory.Build.targets"));
 
         return (properties, [.. itemGroups.SelectMany(x => GetItems(x.ItemGroup, x.FilePath))]);
+
+        // The SDK sets them after the project file and before Directory.Build.targets
+        void SetFrameworkProperties()
+        {
+            if (targetFramework is not null && NuGetFramework.Parse(targetFramework) is { IsSpecificFramework: true } framework)
+            {
+                properties["TargetFrameworkIdentifier"] = framework.Framework;
+                properties["TargetFrameworkVersion"] = $"v{framework.Version.ToString(framework.Version.Build > 0 ? 3 : 2)}";
+            }
+        }
 
         string? FindDirectoryPackagesProps()
         {
@@ -296,10 +308,19 @@ public sealed partial class ProjectEvaluator(
                         EvaluateFile(ResolveImport(element, filePath));
                         break;
                     case "Choose":
-                        var branch = element.Elements().FirstOrDefault(x => x.Name.LocalName is "Otherwise" || AppliesToProperties(x, filePath));
-                        if (branch is not null)
+                        foreach (var branch in element.Elements())
                         {
-                            EvaluateContainer(branch, filePath);
+                            var applies = EvaluateCondition(branch, filePath, properties);
+                            if (applies is not false)
+                            {
+                                EvaluateContainer(branch, filePath);
+                            }
+
+                            // After an unsupported condition, the next branch can be the right one
+                            if (applies is true)
+                            {
+                                break;
+                            }
                         }
 
                         break;

@@ -337,6 +337,53 @@ public sealed class ProjectEvaluatorTests
         Assert.Empty(packages);
     }
 
+    [Fact]
+    public void Evaluate_ConditionOnFrameworkIdentifier_SelectsTargetFramework()
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = Project(
+                "net472;net10.0",
+                """
+                <PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'" />
+                <PackageReference Include="B" Version="1.0.0" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' And '$(TargetFrameworkVersion)' == 'v10.0'" />
+                <PackageReference Include="C" Version="1.0.0" Condition="'$(TargetFrameworkVersion)' == 'v4.7.2'" />
+                """
+            ),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net472: A 1.0.0", "net472: C 1.0.0", "net10.0: B 1.0.0"], packages);
+    }
+
+    [Fact]
+    public void Evaluate_ChooseWithUnsupportedCondition_KeepsPackagesOfPossibleBranches()
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = """
+                <Project>
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                  <Choose>
+                    <When Condition="HasTrailingSlash('shared/')"><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></When>
+                    <Otherwise><ItemGroup><PackageReference Include="B" Version="1.0.0" /></ItemGroup></Otherwise>
+                  </Choose>
+                </Project>
+                """,
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net10.0: A 1.0.0", "net10.0: B 1.0.0"], packages);
+    }
+
     internal static string Project(string targetFrameworks, string items) =>
         $"<Project><PropertyGroup><TargetFrameworks>{targetFrameworks}</TargetFrameworks></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
 
