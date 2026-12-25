@@ -27,11 +27,12 @@ dotnet format
 # Run all tests
 dotnet test --no-build --configuration Release
 
-# Run a specific test by fully qualified name
-dotnet test --no-build --configuration Release --filter "FullyQualifiedName~TestMethodName"
+# Run one test class or method (the VSTest option --filter is not supported)
+dotnet test --project src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release --filter-class "*TestClassName"
+dotnet test --project src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release --filter-method "*TestMethodName"
 
 # Run tests in a specific test project
-dotnet test src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release
+dotnet test --project src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release
 
 # Run tests with TRX report output
 dotnet test --no-build --configuration Release --results-directory TestResults --report-trx
@@ -84,7 +85,7 @@ dotnet run --project src/Aviationexam.DependencyUpdater/Aviationexam.DependencyU
 - Use top-level statements in Program.cs
 - Use `required` for required properties
 - Use record types for immutable data: `public sealed record Package(string Name, PackageVersion Version)`
-- Target frameworks: .NET 9.0 and .NET 10.0
+- Target frameworks: .NET 10.0 and .NET 11.0
 
 ### Error Handling
 - Use try/catch with structured logging via `ILogger`
@@ -246,7 +247,7 @@ public async Task ProcessAsync_Works()
 
 ### Solution Organization
 - Solution file: `Aviationexam.DependencyUpdater.slnx` (XML-based format)
-- Central Package Management: `Directory.Packages.props` with `ManagePackageVersionsCentrally=true`
+- Central Package Management: `src/Directory.Packages.props` with `ManagePackageVersionsCentrally=true`
 - Projects follow pattern: `Aviationexam.DependencyUpdater.<Component>`
 
 ### Key Projects

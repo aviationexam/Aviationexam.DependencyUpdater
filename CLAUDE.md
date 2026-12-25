@@ -89,8 +89,8 @@ The solution uses a modular architecture with clear separation of concerns:
 ## Project Configuration
 
 - **Solution file**: `Aviationexam.DependencyUpdater.slnx` (XML-based solution format)
-- **Central Package Management**: Uses `Directory.Packages.props` with `ManagePackageVersionsCentrally` enabled
-- **Target frameworks**: Multi-targeting .NET 9.0 and .NET 10.0
+- **Central Package Management**: Uses `src/Directory.Packages.props` with `ManagePackageVersionsCentrally` enabled
+- **Target frameworks**: Multi-targeting .NET 10.0 and .NET 11.0
 - **Test framework**: xUnit v3 with Microsoft.Testing.Platform runner (configured in global.json)
 
 ## Key Architecture Patterns
@@ -221,7 +221,7 @@ The tool uses Octokit.NET for GitHub API integration in `Repository.GitHub`:
 - **NU1507 warning**: Suppressed globally (related to central package management)
 - **Analyzers**: Uses Meziantou.Analyzer for code quality
 - **C# Language Version**: Uses C# 13 features including extension block syntax in ServiceCollectionExtensions
-- **Target Frameworks**: Multi-targets .NET 9.0 and .NET 10.0
+- **Target Frameworks**: Multi-targets .NET 10.0 and .NET 11.0
 
 ## Testing Guidelines
 
@@ -270,7 +270,7 @@ mockVersionFetcher
 
 ### Running a specific test
 ```bash
-dotnet test src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --filter "FullyQualifiedName~TestName"
+dotnet test --project src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --filter-method "*TestName"
 ```
 
 ### Working with Git operations
