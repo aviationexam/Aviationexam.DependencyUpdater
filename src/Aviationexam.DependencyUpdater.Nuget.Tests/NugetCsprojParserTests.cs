@@ -442,4 +442,43 @@ public class NugetCsprojParserTests(
             ]),
         ], response);
     }
+
+    [Theory]
+    [InlineData("v2.0", "net20")]
+    [InlineData("v3.5", "net35")]
+    [InlineData("v4.0", "net40")]
+    [InlineData("v4.5", "net45")]
+    [InlineData("v4.5.2", "net452")]
+    [InlineData("v4.6", "net46")]
+    [InlineData("v4.6.1", "net461")]
+    [InlineData("v4.7.2", "net472")]
+    [InlineData("v4.8", "net48")]
+    [InlineData("v4.8.1", "net481")]
+    public void Parse_LegacyTargetFrameworkVersion_ReturnsTargetFramework(string targetFrameworkVersion, string expectedTargetFramework)
+    {
+        // Arrange
+        var fileSystem = Substitute.For<IFileSystem>();
+        var logger = Substitute.For<ILogger<NugetCsprojParser>>();
+        var parser = new NugetCsprojParser(fileSystem, logger, new ConditionalTargetFrameworkResolver(Substitute.For<ILogger<ConditionalTargetFrameworkResolver>>()));
+        using var projectStream =
+            // language=csproj
+            $"""
+             <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+               <PropertyGroup>
+                 <TargetFrameworkVersion>{targetFrameworkVersion}</TargetFrameworkVersion>
+               </PropertyGroup>
+               <ItemGroup>
+                 <PackageReference Include="A" Version="1.0.0" />
+               </ItemGroup>
+             </Project>
+             """.AsStream();
+        fileSystem.Exists("/repository/Legacy.csproj").Returns(true);
+        fileSystem.FileOpen("/repository/Legacy.csproj", FileMode.Open, FileAccess.Read, FileShare.Read).Returns(projectStream);
+
+        // Act
+        var dependency = Assert.Single(parser.Parse("/repository", new NugetFile("Legacy.csproj", ENugetFileType.Csproj)));
+
+        // Assert
+        Assert.Equal([new NugetTargetFramework(expectedTargetFramework)], dependency.TargetFrameworks);
+    }
 }
