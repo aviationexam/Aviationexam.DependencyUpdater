@@ -32,6 +32,11 @@ public sealed class NugetCsprojVersionWriter(
             return ESetVersion.VersionNotSet;
         }
 
+        if (nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.IsSerializedAs(versionAttribute.Value))
+        {
+            return ESetVersion.VersionSet;
+        }
+
         versionAttribute.Value = nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion();
 
         fileStream.Seek(0, SeekOrigin.Begin);

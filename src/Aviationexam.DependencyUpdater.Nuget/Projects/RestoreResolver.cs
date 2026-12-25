@@ -26,6 +26,9 @@ public sealed class RestoreResolver(
     // The versions depend on each other, so they are resolved repeatedly. NuGet reports a cycle when they do not settle
     private const int MaxIterations = 50;
 
+    // The number of paths to a package can grow exponentially with the depth of the graph
+    private const int MaxVisitedDependents = 20_000;
+
     /// <param name="project">The restored project</param>
     /// <param name="updates">Versions that replace the declared ones</param>
     public IReadOnlyCollection<RestoreProblem> FindProblems(
@@ -38,15 +41,31 @@ public sealed class RestoreResolver(
         for (var i = 0; i < MaxIterations; i++)
         {
             var previousPackages = resolution.Packages;
-            resolution = Resolve(project, updates, previousPackages);
-
-            if (HaveSameVersions(previousPackages, resolution.Packages))
+            if (Resolve(project, updates, previousPackages) is not { } nextResolution)
             {
                 break;
             }
+
+            resolution = nextResolution;
+
+            if (HaveSameVersions(previousPackages, resolution.Packages))
+            {
+                return [.. GetProblems(project, resolution)];
+            }
         }
 
-        return [.. GetProblems(project, resolution)];
+        return
+        [
+            new RestoreProblem(
+                ERestoreProblem.UnknownVersions,
+                project.Context,
+                project.Context.ProjectPath,
+                Package: null,
+                RequiredVersion: null,
+                DependentDeclarations: [],
+                PackageDeclarations: []
+            ),
+        ];
     }
 
     private static bool HaveSameVersions(
@@ -57,7 +76,8 @@ public sealed class RestoreResolver(
     /// <summary>
     /// Walks the dependencies of the project with the versions found by the previous walk, and collects the versions required by them.
     /// </summary>
-    private Resolution Resolve(
+    /// <returns>Null when the graph is too large.</returns>
+    private Resolution? Resolve(
         EvaluatedProject project,
         IReadOnlyDictionary<PackageDeclaration, PackageVersion> updates,
         Dictionary<string, ResolvedPackage> previousPackages
@@ -75,8 +95,13 @@ public sealed class RestoreResolver(
 
         VisitProject(project, ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase), isRestoredProject: true);
 
-        while (dependents.TryDequeue(out var dependent))
+        for (var visitedDependents = 0; dependents.TryDequeue(out var dependent); visitedDependents++)
         {
+            if (visitedDependents == MaxVisitedDependents)
+            {
+                return null;
+            }
+
             if (dependent.Reference is { } reference)
             {
                 if (projectGraph.GetReferencedProject(reference, project.Context.TargetFramework) is { } referencedProject)
@@ -127,7 +152,10 @@ public sealed class RestoreResolver(
                 return;
             }
 
-            var dependencies = packageCatalog.GetDependencies(new Package(dependent.Name, package.Version), targetFramework);
+            var isDeclared = string.Equals(package.Declarations.FirstOrDefault()?.PackageName, dependent.Name, StringComparison.OrdinalIgnoreCase);
+            var dependencies = packageCatalog.GetDependencies(
+                new Package(dependent.Name, package.Version), targetFramework, allowNetFrameworkFallback: !isDeclared
+            );
 
             if (dependencies is null)
             {
@@ -151,11 +179,6 @@ public sealed class RestoreResolver(
             ImmutableHashSet<string> childScope
         )
         {
-            if (dependency.MinVersion is not { } minVersion)
-            {
-                return;
-            }
-
             resolution.Requirements.Add(new Requirement(dependentName, dependency, declarations));
 
             if (pinnedPackages.TryGetValue(dependency.Id, out var pinnedPackage))
@@ -170,7 +193,7 @@ public sealed class RestoreResolver(
                 return;
             }
 
-            if (scope.Contains(dependency.Id))
+            if (dependency.MinVersion is not { } minVersion || scope.Contains(dependency.Id))
             {
                 return;
             }
@@ -215,7 +238,7 @@ public sealed class RestoreResolver(
                 continue;
             }
 
-            ERestoreProblem? problem = package.Version < dependency.MinVersion!
+            ERestoreProblem? problem = dependency.MinVersion is { } minVersion && package.Version < minVersion
                 ? ERestoreProblem.VersionTooLow
                 : IsAboveMaximum(package.Version, dependency)
                     ? ERestoreProblem.VersionTooHigh

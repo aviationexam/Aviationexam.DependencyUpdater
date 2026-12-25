@@ -226,14 +226,11 @@ public sealed class DependencyAnalyzer(
         CancellationToken cancellationToken
     )
     {
-        // The same package is checked once per target framework
-        var packagesMetadata = new Dictionary<Package, PackageVersionWithDependencySets?>();
-
         while (dependenciesToCheck.TryDequeue(out var item))
         {
             var (package, targetFrameworks) = item;
 
-            if (!packagesMetadata.TryGetValue(package, out var packageMetadata))
+            if (!packageCatalog.TryGet(package, out var packageMetadata))
             {
                 packageMetadata = await dependencyVersionsFetcher.FetchPackageMetadataAsync(
                     package,
@@ -242,7 +239,6 @@ public sealed class DependencyAnalyzer(
                     cachingConfiguration,
                     cancellationToken
                 );
-                packagesMetadata.Add(package, packageMetadata);
                 packageCatalog.Add(package.Name, package.Version, packageMetadata);
             }
 

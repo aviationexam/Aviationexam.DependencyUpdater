@@ -111,6 +111,11 @@ public sealed class PackageUpdater(
         ]);
         LogRejectedUpdates(updateSelection.RejectedUpdates);
 
+        if (updateSelection.Updates.Count > 0)
+        {
+            await RevertRejectedUpdatesAsync(gitWorkspace, updateSelection.RejectedUpdates, cancellationToken);
+        }
+
         var updatedPackages = await UpdatePackageVersionsAsync(
             gitWorkspace,
             updateSelection.Updates,
@@ -161,6 +166,35 @@ public sealed class PackageUpdater(
         );
     }
 
+    /// <summary>
+    /// Sets the original version of the rejected updates, because the branch can contain them from an earlier run.
+    /// </summary>
+    private async Task RevertRejectedUpdatesAsync(
+        ISourceVersioningWorkspace gitWorkspace,
+        IReadOnlyCollection<RejectedUpdate> rejectedUpdates,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (var candidate in rejectedUpdates.Select(x => x.Candidate))
+        {
+            if (candidate.NugetDependency.NugetPackage.GetVersion() is not { } originalVersion)
+            {
+                continue;
+            }
+
+            var originalPackageVersion = new PackageVersionWithDependencySets(originalVersion)
+            {
+                DependencySets = new Dictionary<EPackageSource, IReadOnlyCollection<DependencySet>>(),
+            };
+
+            await nugetVersionWriter.TrySetVersion(
+                candidate with { PossiblePackageVersion = new PossiblePackageVersion(originalPackageVersion, []) },
+                gitWorkspace,
+                cancellationToken
+            );
+        }
+    }
+
     /// <returns>
     /// The updated packages, or an empty collection when one of them cannot be written.
     /// The updates were selected to be restored together, so the others must not be published without it.
@@ -204,7 +238,7 @@ public sealed class PackageUpdater(
         foreach (var (candidate, context, reason) in rejectedUpdates)
         {
             logger.LogError(
-                "Cannot update '{PackageName}' to version '{Version}' in project '{ProjectPath}' ({TargetFramework}): {Reason}. Packages that can only be updated together must be in one group",
+                "Cannot update '{PackageName}' to version '{Version}' in project '{ProjectPath}' ({TargetFramework}): {Reason}",
                 candidate.NugetDependency.NugetPackage.GetPackageName(),
                 candidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion(),
                 context.ProjectPath,

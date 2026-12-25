@@ -71,6 +71,23 @@ public sealed class ProjectGraphTests
     }
 
     [Fact]
+    public void GetTargetFrameworks_ReferencingProjectDeclaresTheSamePackage_IsNotIncluded()
+    {
+        // Arrange
+        var graph = CreateGraph(new InMemoryFileSystem
+        {
+            [AppPath] = Project("net10.0", $"""<PackageReference Include="A" Version="2.0.0" />{LibraryReference}"""),
+            [LibraryPath] = Project("netstandard2.0", """<PackageReference Include="A" Version="1.0.0" />"""),
+        });
+
+        // Act
+        var targetFrameworks = GetTargetFrameworks(graph, LibraryPath, "A");
+
+        // Assert
+        Assert.Equal(["netstandard2.0"], targetFrameworks);
+    }
+
+    [Fact]
     public void GetTargetFrameworks_CircularReference_Terminates()
     {
         // Arrange

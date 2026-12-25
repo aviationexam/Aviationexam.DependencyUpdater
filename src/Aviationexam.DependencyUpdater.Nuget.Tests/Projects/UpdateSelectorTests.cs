@@ -1,4 +1,5 @@
 using Aviationexam.DependencyUpdater.Common;
+using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Services;
@@ -14,7 +15,8 @@ using static Aviationexam.DependencyUpdater.Nuget.Tests.Projects.ProjectEvaluato
 namespace Aviationexam.DependencyUpdater.Nuget.Tests.Projects;
 
 /// <summary>
-/// The expected results match what <c>dotnet restore</c> does with the same projects and packages.
+/// The expected results match what <c>dotnet restore</c> does with the same projects and packages when it uses the legacy dependency resolver.
+/// An update that breaks an upper version limit is also blocked where NuGet reports only a warning.
 /// </summary>
 public sealed class UpdateSelectorTests
 {
@@ -163,19 +165,16 @@ public sealed class UpdateSelectorTests
     [Theory]
     [InlineData(NetStandard20, true)] // NuGet selects net8.0 of Core for the application, although Library uses netstandard2.0
     [InlineData(Net80, false)]
-    public async Task ReferencedProjectHasMoreTargetFrameworks_UsesNearestToRestoredProject(string targetFrameworkOfB, bool isUpdated)
+    public async Task ReferencedProjectHasMoreTargetFrameworks_UsesNearestToRestoredProject(string targetFrameworkOfA, bool isUpdated)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
         {
-            [AppPath] = Project(Net100, LibraryReference),
+            [AppPath] = Project(Net100, $"""<PackageReference Include="B" Version="1.0.0" />{LibraryReference}"""),
             [LibraryPath] = Project(NetStandard20, CoreReference),
             [CorePath] = Project(
                 $"{NetStandard20};{Net80}",
-                $"""
-                 <PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == '{Net80}'" />
-                 <PackageReference Include="B" Version="1.0.0" Condition="'$(TargetFramework)' == '{targetFrameworkOfB}'" />
-                 """
+                $"""<PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == '{targetFrameworkOfA}'" />"""
             ),
         };
 
@@ -487,37 +486,204 @@ public sealed class UpdateSelectorTests
     }
 
     [Fact]
-    public async Task PackagesDependOnEachOther_Terminates()
+    public async Task ProjectsAndPinnedPackagesDependOnEachOther_Terminates()
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
         {
-            [AppPath] = Project(Net100, $"""<PackageReference Include="A" Version="1.0.0" />{LibraryReference}"""),
-            [LibraryPath] = Project(Net100, $"""<ProjectReference Include="..\App\App.csproj" />"""),
+            [PropsPath] = PinnedVersions(
+                """<PackageVersion Include="A" Version="1.0.0" /><PackageVersion Include="X" Version="1.0.0" /><PackageVersion Include="Y" Version="1.0.0" />"""
+            ),
+            [AppPath] = Project(Net100, $"""<PackageReference Include="A" />{LibraryReference}"""),
+            [LibraryPath] = Project(Net100, """<ProjectReference Include="..\App\App.csproj" />"""),
         };
         var feed = new InMemoryPackageFeed
         {
-            { A1, [] },
+            { A1, [new DependencySet(Net80, [AtLeast(X1)])] },
             { A2, [new DependencySet(Net80, [AtLeast(X1)])] },
             { X1, [new DependencySet(Net80, [AtLeast(Y1)])] },
             { Y1, [new DependencySet(Net80, [AtLeast(X1)])] },
         };
 
         // Act
+        var updates = await SelectAsync(fileSystem, feed, new Update(PropsPath, A2));
+
+        // Assert
+        Assert.Equal([new Update(PropsPath, A2)], updates);
+    }
+
+    [Fact]
+    public async Task RestoredVersionsDoNotSettle_BlocksUpdate()
+    {
+        // Arrange
+        var y2 = Package("Y", 2, 0, 0);
+        var fileSystem = new InMemoryFileSystem
+        {
+            [AppPath] = Project(Net100, """<PackageReference Include="A" Version="1.0.0" />"""),
+        };
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(Net80, [AtLeast(B1), AtLeast(C1)])] },
+            { B1, [new DependencySet(Net80, [AtLeast(X1)])] },
+            { C1, [new DependencySet(Net80, [AtLeast(Y1)])] },
+            { X1, [new DependencySet(Net80, [AtLeast(Package("RequiresY", 1, 0, 0))])] },
+            { Y1, [new DependencySet(Net80, [AtLeast(Package("RequiresX", 1, 0, 0))])] },
+            { Package("RequiresY", 1, 0, 0), [new DependencySet(Net80, [AtLeast(y2)])] },
+            { Package("RequiresX", 1, 0, 0), [new DependencySet(Net80, [AtLeast(X2)])] },
+            { X2, [] },
+            { y2, [] },
+        };
+
+        // Act
+        var selection = await GetSelectionAsync(fileSystem, feed, new Update(AppPath, A2));
+
+        // Assert
+        Assert.Empty(selection.Updates);
+        Assert.Equal("The restored package versions cannot be worked out", Assert.Single(selection.RejectedUpdates).Reason);
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task ManyPathsToTheSamePackage_AllowsUpdate()
+    {
+        // Arrange
+        const int levels = 40;
+        var fileSystem = new InMemoryFileSystem
+        {
+            [AppPath] = Project(Net100, """<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="Level0" Version="1.0.0" />"""),
+        };
+        var feed = new InMemoryPackageFeed { { A1, [] }, { A2, [] }, { Level("Level", levels), [] } };
+        for (var i = 0; i < levels; i++)
+        {
+            feed.Add(Level("Level", i), [new DependencySet(Net80, [AtLeast(Level("Left", i)), AtLeast(Level("Right", i))])]);
+            feed.Add(Level("Left", i), [new DependencySet(Net80, [AtLeast(Level("Level", i + 1)), AtLeast(Level("OnlyLeft", i))])]);
+            feed.Add(Level("Right", i), [new DependencySet(Net80, [AtLeast(Level("Level", i + 1)), AtLeast(Level("OnlyRight", i))])]);
+            feed.Add(Level("OnlyLeft", i), []);
+            feed.Add(Level("OnlyRight", i), []);
+        }
+
+        // Act
         var updates = await SelectAsync(fileSystem, feed, new Update(AppPath, A2));
 
         // Assert
         Assert.Equal([new Update(AppPath, A2)], updates);
+
+        static Package Level(string name, int level) => Package($"{name}{level}", 1, 0, 0);
+    }
+
+    [Theory]
+    [InlineData(2, 1, false)]
+    [InlineData(3, 1, true)]
+    public async Task DependencyHasOnlyUpperLimit_BlocksHigherVersion(int limit, int currentVersion, bool isUpdated)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [AppPath] = Project(Net100, $"""<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="B" Version="{currentVersion}.0.0" />"""),
+        };
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(Net80, [Below(Package("B", limit, 0, 0))])] },
+            { B1, [] },
+            { B2, [] },
+        };
+
+        // Act
+        var updates = await SelectAsync(fileSystem, feed, new Update(AppPath, B2));
+
+        // Assert
+        Assert.Equal(isUpdated ? [new Update(AppPath, B2)] : [], updates);
+    }
+
+    [Theory]
+    [InlineData(Net80, Net462, true)] // NuGet restores a .NET Framework package for modern .NET with a warning
+    [InlineData(Net80, Net100, false)]
+    [InlineData(Net462, Net48, false)]
+    public async Task UpdateRequiresPackageForOtherTargetFramework_BlocksUnsupportedOne(string targetFramework, string supportedTargetFramework, bool isUpdated)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [AppPath] = Project(targetFramework, """<PackageReference Include="A" Version="1.0.0" />"""),
+        };
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(targetFramework, [AtLeast(X1)])] },
+            { X1, [new DependencySet(supportedTargetFramework, [])] },
+        };
+
+        // Act
+        var updates = await SelectAsync(fileSystem, feed, new Update(AppPath, A2));
+
+        // Assert
+        Assert.Equal(isUpdated ? [new Update(AppPath, A2)] : [], updates);
+    }
+
+    [Theory]
+    [InlineData(new[] { 0, 1, 2 })]
+    [InlineData(new[] { 0, 2, 1 })]
+    [InlineData(new[] { 1, 0, 2 })]
+    [InlineData(new[] { 1, 2, 0 })]
+    [InlineData(new[] { 2, 0, 1 })]
+    [InlineData(new[] { 2, 1, 0 })]
+    public async Task BlockingUpdateIsRejected_KeepsUpdatesThatNeedEachOther(int[] order)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [AppPath] = Project(
+                Net100,
+                """
+                <PackageReference Include="C" Version="1.0.0" />
+                <PackageReference Include="A" Version="1.0.0" />
+                <PackageReference Include="B" Version="1.0.0" />
+                <PackageReference Include="X" Version="1.0.0" />
+                """
+            ),
+        };
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(Net80, [Exactly(B1)])] },
+            { A2, [new DependencySet(Net80, [Exactly(B2)])] },
+            { B1, [] },
+            { B2, [] },
+            { C1, [] },
+            { C2, [new DependencySet(Net80, [Exactly(B1), AtLeast(X2)])] },
+            { X1, [] },
+            { X2, [] },
+        };
+        Update[] candidates = [new Update(AppPath, C2), new Update(AppPath, A2), new Update(AppPath, B2)];
+
+        // Act
+        var selection = await GetSelectionAsync(fileSystem, feed, [.. order.Select(x => candidates[x])]);
+
+        // Assert
+        Assert.Equal([new Update(AppPath, A2), new Update(AppPath, B2)], GetUpdates(selection).OrderBy(x => x.Package.Name));
+        var rejectedUpdate = Assert.Single(selection.RejectedUpdates);
+        Assert.Equal(new ProjectContext(AppPath, Net100), rejectedUpdate.Context);
+        Assert.Contains("'C'", rejectedUpdate.Reason);
     }
 
     private static string PinnedVersions(string items) => CentralVersions(items).Replace(
         "</PropertyGroup>", "<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled></PropertyGroup>"
     );
 
+    private static async Task<IReadOnlyCollection<Update>> SelectAsync(InMemoryFileSystem fileSystem, InMemoryPackageFeed feed, params Update[] updates) =>
+        GetUpdates(await GetSelectionAsync(fileSystem, feed, updates));
+
+    private static IReadOnlyCollection<Update> GetUpdates(UpdateSelection selection) =>
+    [
+        .. selection.Updates.Select(x => new Update(
+            x.NugetDependency.NugetFile.RelativePath,
+            new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion))
+        )),
+    ];
+
     /// <summary>
     /// Selects from updates of declarations that have version 1.0.0 in the given files.
     /// </summary>
-    private static async Task<IReadOnlyCollection<Update>> SelectAsync(InMemoryFileSystem fileSystem, InMemoryPackageFeed feed, params Update[] updates)
+    private static async Task<UpdateSelection> GetSelectionAsync(InMemoryFileSystem fileSystem, InMemoryPackageFeed feed, params Update[] updates)
     {
         var context = new NugetUpdaterContext([], [])
         {
@@ -541,11 +707,7 @@ public sealed class UpdateSelectorTests
             packageCatalog, candidates, context, new Dictionary<NugetSource, NugetSourceRepository>(), new CachingConfiguration { MaxCacheAge = null }, TestContext.Current.CancellationToken
         );
 
-        return
-        [
-            .. new UpdateSelector(context.ProjectGraph, packageCatalog).Select(candidates).Updates
-                .Select(x => new Update(x.NugetDependency.NugetFile.RelativePath, new Package(((NugetPackageVersion) x.NugetDependency.NugetPackage).Name, new PackageVersion(x.PossiblePackageVersion.PackageVersion)))),
-        ];
+        return new UpdateSelector(context.ProjectGraph, packageCatalog).Select(candidates);
     }
 
     private sealed record Update(

@@ -16,4 +16,9 @@ public enum ERestoreProblem
     /// The package does not support the target framework of the project.
     /// </summary>
     UnsupportedTargetFramework,
+
+    /// <summary>
+    /// The restored versions cannot be worked out.
+    /// </summary>
+    UnknownVersions,
 }

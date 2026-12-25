@@ -17,7 +17,7 @@ public sealed class UpdateSelector(
 )
 {
     private readonly RestoreResolver _restoreResolver = new(projectGraph, packageCatalog);
-    private readonly Dictionary<ProjectContext, HashSet<(ERestoreProblem Type, string DependentName, string PackageName)>> _currentProblems = [];
+    private readonly Dictionary<ProjectContext, HashSet<(ERestoreProblem Type, string DependentName, string? PackageName)>> _currentProblems = [];
 
     public UpdateSelection Select(IReadOnlyCollection<NugetUpdateCandidate> candidates)
     {
@@ -25,13 +25,63 @@ public sealed class UpdateSelector(
         var rejectedUpdates = RejectUpdates(updates);
 
         // An update can be valid again after the one it did not fit with was rejected
-        while (rejectedUpdates.FirstOrDefault(x => CanAdd(updates, x.Candidate)) is { } acceptedUpdate)
+        for (var i = 0; i < rejectedUpdates.Count; i++)
         {
-            rejectedUpdates.Remove(acceptedUpdate);
-            updates.Add(acceptedUpdate.Candidate);
+            var (problem, requiredUpdates) = FindRequiredUpdates(rejectedUpdates[i].Candidate, updates, rejectedUpdates);
+
+            if (problem is null)
+            {
+                updates.AddRange(requiredUpdates);
+                rejectedUpdates.RemoveAll(x => requiredUpdates.Contains(x.Candidate));
+                i = -1;
+            }
+            else
+            {
+                rejectedUpdates[i] = new RejectedUpdate(rejectedUpdates[i].Candidate, problem.Context, problem.GetDescription());
+            }
         }
 
         return new UpdateSelection(updates, rejectedUpdates);
+    }
+
+    /// <summary>
+    /// Collects the rejected updates that must be applied together with the candidate.
+    /// </summary>
+    /// <returns>The updates, or the problem they do not solve.</returns>
+    private (RestoreProblem? Problem, IReadOnlyCollection<NugetUpdateCandidate> RequiredUpdates) FindRequiredUpdates(
+        NugetUpdateCandidate candidate,
+        IReadOnlyCollection<NugetUpdateCandidate> updates,
+        IReadOnlyCollection<RejectedUpdate> rejectedUpdates
+    )
+    {
+        var requiredUpdates = new List<NugetUpdateCandidate> { candidate };
+
+        while (true)
+        {
+            var problem = requiredUpdates
+                .SelectMany(GetProjects)
+                .Distinct()
+                .Select(x => FindNewProblem(x, [.. updates, .. requiredUpdates]))
+                .FirstOrDefault(x => x is not null);
+
+            if (problem is null)
+            {
+                return (null, requiredUpdates);
+            }
+
+            var remainingUpdates = rejectedUpdates.Select(x => x.Candidate).Except(requiredUpdates).ToList();
+            var requiredUpdate = problem.PackageDeclarations
+                .Concat(problem.DependentDeclarations)
+                .Select(x => FindUpdate(remainingUpdates, x))
+                .FirstOrDefault(x => x is not null);
+
+            if (requiredUpdate is null)
+            {
+                return (problem, []);
+            }
+
+            requiredUpdates.Add(requiredUpdate);
+        }
     }
 
     /// <summary>
@@ -62,9 +112,6 @@ public sealed class UpdateSelector(
         return rejectedUpdates;
     }
 
-    private bool CanAdd(IReadOnlyCollection<NugetUpdateCandidate> updates, NugetUpdateCandidate candidate) =>
-        GetProjects(candidate).All(x => FindNewProblem(x, [.. updates, candidate]) is null);
-
     private RestoreProblem? FindNewProblem(EvaluatedProject project, IReadOnlyCollection<NugetUpdateCandidate> updates)
     {
         if (!_currentProblems.TryGetValue(project.Context, out var currentProblems))
@@ -92,10 +139,13 @@ public sealed class UpdateSelector(
             : problem.DependentDeclarations.Concat(problem.PackageDeclarations);
 
         return declarations
-                   .Select(x => updates.FirstOrDefault(update => PackageDeclaration.Create(update.NugetDependency) == x))
+                   .Select(x => FindUpdate(updates, x))
                    .FirstOrDefault(x => x is not null)
                ?? updates.First(x => GetProjects(x).Contains(project));
     }
+
+    private static NugetUpdateCandidate? FindUpdate(IReadOnlyCollection<NugetUpdateCandidate> updates, PackageDeclaration declaration) =>
+        updates.FirstOrDefault(x => PackageDeclaration.Create(x.NugetDependency) == declaration);
 
     private IEnumerable<EvaluatedProject> GetProjects(NugetUpdateCandidate candidate) =>
         projectGraph.GetProjects(PackageDeclaration.Create(candidate.NugetDependency));

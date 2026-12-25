@@ -25,7 +25,7 @@ public sealed class ProjectGraph
         _declarations = projects
             .SelectMany(project => GetRestoredPackages(project)
                 .Where(x => x.Declaration is not null)
-                .Select(x => (Declaration: x.Declaration!, Project: project, x.IsReferenced))
+                .Select(x => (Declaration: x.Declaration!, Project: project, IsReferenced: x.IsReferenced && !IsReplaced(project, x)))
             )
             .ToLookup(x => x.Declaration, x => (x.Project, x.IsReferenced));
     }
@@ -49,6 +49,12 @@ public sealed class ProjectGraph
             .Order(StringComparer.Ordinal)
             .Select(x => new NugetTargetFramework(x)),
     ];
+
+    /// <summary>
+    /// The project restores the version from its own declaration, not the one from a referenced project.
+    /// </summary>
+    private static bool IsReplaced(EvaluatedProject project, ProjectPackage package) =>
+        project.Packages.TryGetValue(package.Name, out var ownPackage) && ownPackage.IsReferenced && ownPackage.Declaration != package.Declaration;
 
     /// <summary>
     /// Gets the packages declared by the project and by the projects it references.

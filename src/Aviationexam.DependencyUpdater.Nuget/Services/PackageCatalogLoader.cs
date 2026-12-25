@@ -55,7 +55,7 @@ public sealed class PackageCatalogLoader(
             while (packages.Count > 0)
             {
                 await ProcessCollectionHelper.ForEachAsync(
-                    packages.Where(x => !packageCatalog.Contains(x)),
+                    packages.Where(x => !packageCatalog.TryGet(x, out _)),
                     parallelOptions,
                     async (package, token) => packageCatalog.Add(
                         package.Name,
@@ -67,7 +67,7 @@ public sealed class PackageCatalogLoader(
                 packages =
                 [
                     .. packages
-                        .SelectMany(x => packageCatalog.GetDependencies(x, targetFramework) ?? [])
+                        .SelectMany(x => packageCatalog.GetDependencies(x, targetFramework, allowNetFrameworkFallback: true) ?? [])
                         .Where(x => x.MinVersion is not null)
                         .SelectMany(x => declaredVersions[x.Id].Append(new Package(x.Id, x.MinVersion!)))
                         .Where(visitedPackages.Add),
@@ -86,13 +86,22 @@ public sealed class PackageCatalogLoader(
     {
         try
         {
-            return await dependencyVersionsFetcher.FetchPackageMetadataAsync(
+            var metadata = await dependencyVersionsFetcher.FetchPackageMetadataAsync(
                 package,
                 [.. context.GetSourcesForPackage(package.Name, logger)],
                 sourceRepositories,
                 cachingConfiguration,
                 cancellationToken
             );
+
+            if (metadata is null && logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "{PackageName} {Version} was not found in any feed, its dependencies are not checked", package.Name, package.Version.GetSerializedVersion()
+                );
+            }
+
+            return metadata;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
