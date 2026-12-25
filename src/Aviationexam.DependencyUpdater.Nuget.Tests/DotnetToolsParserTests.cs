@@ -24,7 +24,6 @@ public class DotnetToolsParserTests
         var fileSystem = Substitute.For<IFileSystem>();
         var logger = Substitute.For<ILogger<DotnetToolsParser>>();
 
-        Directory.CreateDirectory(temporaryDirectoryProvider.GetPath("project"));
         fileSystem
             .Exists(temporaryDirectoryProvider.GetPath(".config/dotnet-tools.json"))
             .Returns(true);
@@ -96,8 +95,9 @@ public class DotnetToolsParserTests
             logger
         );
 
-        var response = csprojParser.Parse(directoryPath, new NugetFile(".config/dotnet-tools.json", ENugetFileType.Csproj), []);
+        var response = csprojParser.Parse(directoryPath, new NugetFile(".config/dotnet-tools.json", ENugetFileType.DotnetTools), []);
 
         Assert.Empty(response);
+        fileSystem.DidNotReceiveWithAnyArgs().FileOpen(default!, default, default, default);
     }
 }

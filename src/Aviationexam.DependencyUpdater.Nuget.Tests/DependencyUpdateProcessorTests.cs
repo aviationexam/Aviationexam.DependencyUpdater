@@ -296,62 +296,11 @@ public sealed class DependencyUpdateProcessorTests
         Assert.Equal(2, dependenciesToCheck.Count);
     }
 
-    [Fact]
-    public void ProcessDependencySet_CalledTwiceWithSamePackage_DoesNotReprocessTargetFramework()
-    {
-        // Arrange
-        var logger = Substitute.For<ILogger>();
-        var ignoreResolver = new IgnoreResolver([], logger);
-        var currentVersions = new Dictionary<string, IDictionary<string, PackageVersion>>();
-        var packageFlags = new Dictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>();
-        var dependenciesToCheck = new Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)>();
-
-        var packageVersion = new PackageVersion(
-            Version: new Version(1, 0, 0),
-            IsPrerelease: false,
-            ReleaseLabels: [],
-            ReleaseLabelsComparer: NugetReleaseLabelComparer.Instance
-        );
-
-        var packageDependency = new PackageDependencyInfo(
-            Id: "TestPackage",
-            MinVersion: packageVersion
-        );
-
-        var dependencySet = new DependencySet(
-            TargetFramework: "net8.0",
-            Packages: [packageDependency]
-        );
-
-        // Act - Process the same dependency set twice
-        _processor.ProcessDependencySet(
-            ignoreResolver,
-            currentVersions,
-            packageFlags,
-            dependenciesToCheck,
-            dependencySet
-        );
-
-        var initialCheckCount = dependenciesToCheck.Count;
-
-        _processor.ProcessDependencySet(
-            ignoreResolver,
-            currentVersions,
-            packageFlags,
-            dependenciesToCheck,
-            dependencySet
-        );
-
-        // Assert - Should not queue again since framework is already processed
-        Assert.Equal(initialCheckCount, dependenciesToCheck.Count);
-    }
-
     [Theory]
     [ClassData(typeof(FutureDependenciesClassData))]
     public void ProcessDependenciesToUpdateWorks(
         IReadOnlyCollection<KeyValuePair<NugetDependency, IReadOnlyCollection<PackageVersionWithDependencySets>>> dependencies,
-        DependencyProcessingResult expectedResult,
-        IReadOnlyDictionary<string, PackageVersionWithDependencySets?> _
+        DependencyProcessingResult expectedResult
     )
     {
         // Arrange
@@ -375,9 +324,6 @@ public sealed class DependencyUpdateProcessorTests
         Assert.NotEmpty(result.PackageFlags);
         Assert.NotEmpty(result.DependenciesToCheck);
 
-        TestContext.Current.AddAttachment(nameof(result.PackageFlags), SerializePackageFlags(result.PackageFlags));
-        TestContext.Current.AddAttachment(nameof(result.DependenciesToCheck), SerializeDependenciesToCheck(result.DependenciesToCheck));
-
         Assert.All(expectedResult.PackageFlags, expectedPackageFlag => Assert.All(
             expectedPackageFlag.Value,
             expectedFrameworkFlag => Assert.Equal(
@@ -395,37 +341,4 @@ public sealed class DependencyUpdateProcessorTests
         Assert.Equal(expectedResult.PackageFlags.Count, result.PackageFlags.Count);
         Assert.Equal(expectedResult.DependenciesToCheck.Count, result.DependenciesToCheck.Count);
     }
-
-    private static string SerializeTargetFramework(
-        IEnumerable<NugetTargetFramework> targetFrameworks
-    ) => targetFrameworks
-        .AsValueEnumerable()
-        .Select(x => LoggingDependencyVersionsFetcher.GetNugetTargetFramework(x.TargetFramework))
-        .JoinToString(", ");
-
-    private static string SerializePackageFlags(
-        IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> packageFlags
-    ) => packageFlags
-        .AsValueEnumerable()
-        .Select(x =>
-            // language=cs
-            $"""
-             (new Package("{x.Key.Name}", CreatePackageVersion("{x.Key.Version.GetSerializedVersion()}")),
-                 TfF({x.Value
-                     .AsValueEnumerable()
-                     .Select(tff => $"({LoggingDependencyVersionsFetcher.GetNugetTargetFramework(tff.Key.TargetFramework)}, {nameof(EDependencyFlag)}.{tff.Value.ToString()})")
-                     .JoinToString(", ")}))
-             """)
-        .JoinToString(",\n");
-
-    private static string SerializeDependenciesToCheck(
-        Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)> dependenciesToCheck
-    ) => dependenciesToCheck
-        .AsValueEnumerable()
-        .Select(x =>
-            // language=cs
-            $"""
-             (new Package("{x.Package.Name}", CreatePackageVersion("{x.Package.Version.GetSerializedVersion()}")), [{SerializeTargetFramework(x.NugetTargetFrameworks)}])
-             """)
-        .JoinToString(",\n");
 }

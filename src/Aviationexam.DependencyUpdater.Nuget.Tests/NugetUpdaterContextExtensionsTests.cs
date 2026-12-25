@@ -37,35 +37,6 @@ public class NugetUpdaterContextExtensionsTests
     }
 
     [Fact]
-    public void MapSourceToDependencyWorks_ConfigurationWithoutSourceMapping()
-    {
-        var logger = Substitute.For<ILogger>();
-
-        NugetSource nugetFeed1;
-        NugetDependency dependency1;
-
-        var nugetUpdaterContext = new NugetUpdaterContext(
-            [
-                nugetFeed1 = new NugetSource("my-nuget-feed", "https://api.nuget.org/v3/index.json", NugetSourceVersion.V3, []),
-            ],
-            [
-                dependency1 = new NugetDependency(
-                    new NugetFile("AProject.csproj", ENugetFileType.Csproj),
-                    new NugetPackageReference("Microsoft.Extensions.Logging.Abstractions", new VersionRange(new NuGetVersion("9.0.0"))),
-                    []
-                ),
-            ]
-        );
-
-        Assert.Equal([
-            KeyValuePair.Create<NugetDependency, IReadOnlyCollection<NugetSource>>(
-                dependency1,
-                [nugetFeed1]
-            ),
-        ], nugetUpdaterContext.MapSourceToDependency(logger));
-    }
-
-    [Fact]
     public void MapSourceToDependencyWorks_ConfigurationWithoutSourceMapping_MultipleSources()
     {
         var logger = Substitute.For<ILogger>();

@@ -4,7 +4,6 @@ using Aviationexam.DependencyUpdater.Nuget.Services;
 using Aviationexam.DependencyUpdater.Nuget.Tests.Extensions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
-using NuGet.Common;
 using NuGet.Frameworks;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
@@ -14,8 +13,6 @@ using NuGet.Versioning;
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
-using System.Threading.Tasks;
-using Xunit;
 using ZLinq;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Tests;
@@ -105,87 +102,5 @@ public partial class DependencyAnalyzerTests
         }
 
         return allMetadata.AsValueEnumerable().Select(CreatePackageMetadata).ToList();
-    }
-
-    /// <summary>
-    /// Fetches real package metadata from NuGet.org for a given package and filters to only include specified versions.
-    /// This provides realistic test data with real dependency information.
-    /// Returns PackageSearchMetadataRegistration instances which are the actual concrete type returned by NuGet.
-    /// NOTE: Prefer LoadPackageMetadataFromResource() to avoid network calls during tests.
-    /// </summary>
-    private static async Task<IEnumerable<IPackageSearchMetadata>> FetchRealPackageMetadataAsync(
-        string packageName,
-        IReadOnlyCollection<string> versionsToInclude
-    )
-    {
-        var repository = Repository.Factory.GetCoreV3("https://api.nuget.org/v3/index.json");
-        var resource = await repository.GetResourceAsync<PackageMetadataResource>();
-
-        if (resource == null)
-        {
-            throw new InvalidOperationException($"Failed to resolve {nameof(PackageMetadataResource)} from {repository.PackageSource.Source}");
-        }
-
-        using var cacheContext = new SourceCacheContext();
-        var metadata = await resource.GetMetadataAsync(
-            packageName,
-            includePrerelease: true,
-            includeUnlisted: false,
-            cacheContext,
-            NullLogger.Instance,
-            TestContext.Current.CancellationToken
-        );
-
-        var result = metadata
-            .AsValueEnumerable()
-            .Where(m => versionsToInclude.AsValueEnumerable().Contains(m.Identity.Version.ToString()))
-            .OrderBy(m => m.Identity.Version)
-            .ToList();
-
-        var json = JsonSerializer.Serialize(
-            result.AsValueEnumerable().OfType<PackageSearchMetadataRegistration>().Select(x =>
-            {
-                return new SerializedPackage
-                {
-                    PackageId = x.PackageId,
-                    Version = x.Version.ToString(),
-                    DependencySets = x.DependencySets.AsValueEnumerable().Select(d => new SerializedDependencySet
-                    {
-                        Framework = d.TargetFramework.Framework,
-                        Version = d.TargetFramework.Version.ToString(),
-                        Platform = d.TargetFramework.Platform,
-                        PlatformVersion = d.TargetFramework.PlatformVersion.ToString(),
-                        Packages = d.Packages.AsValueEnumerable().Select(p => new SerializedDependency
-                        {
-                            Id = p.Id,
-                            VersionRange = p.VersionRange.ToString(),
-                        }).ToArray(),
-                    }).ToArray(),
-                };
-            }).ToArray(),
-            NugetJsonSerializerContext.Default.IEnumerableSerializedPackage
-        );
-        TestContext.Current.AddAttachment(packageName, json);
-
-        return result.AsValueEnumerable().OfType<PackageSearchMetadataRegistration>().Select(x =>
-        {
-            return new SerializedPackage
-            {
-                PackageId = x.PackageId,
-                Version = x.Version.ToString(),
-                DependencySets = x.DependencySets.AsValueEnumerable().Select(d => new SerializedDependencySet
-                {
-                    Framework = d.TargetFramework.Framework,
-                    Version = d.TargetFramework.Version.ToString(),
-                    Platform = d.TargetFramework.Platform,
-                    PlatformVersion = d.TargetFramework.PlatformVersion.ToString(),
-                    Packages = d.Packages.AsValueEnumerable().Select(p => new SerializedDependency
-                    {
-                        Id = p.Id,
-                        VersionRange = p.VersionRange.ToString(),
-                    }).ToArray(),
-                }).ToArray(),
-            };
-        }).Select(CreatePackageMetadata).ToArray();
     }
 }

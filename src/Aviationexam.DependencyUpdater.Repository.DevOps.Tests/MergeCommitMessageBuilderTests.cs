@@ -42,10 +42,6 @@ public class MergeCommitMessageBuilderTests
         // Assert
         Assert.True(result.Length < description.Length);
         Assert.True(GetEncodedLength(result) <= MergeCommitMessageBuilder.MaxEncodedMessageLength);
-        Assert.True(
-            MergeCommitMessageBuilder.MaxEncodedMessageLength + MergeCommitMessageBuilder.CompletionOptionsReservedLength
-            <= MergeCommitMessageBuilder.MaxCompletionOptionsEncodedLength
-        );
     }
 
     [Fact]

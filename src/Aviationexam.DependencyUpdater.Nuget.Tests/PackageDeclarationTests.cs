@@ -53,7 +53,7 @@ public sealed class PackageDeclarationTests
         // Arrange
         var fileSystem = new InMemoryFileSystem { [fileName] = Content(fileName, Net10Condition, "10.0.0", Net8Condition, "8.0.0") };
         var dependency = Parse(fileSystem, fileName).Last();
-        fileSystem[fileName] = Content(fileName, Net10Condition, "10.0.0", Net8Condition, "8.0.5");
+        fileSystem[fileName] = Content(fileName, Net10Condition, "10.0.0", Net8Condition, "8.0.5-preview.1");
 
         // Act
         await WriteAsync(fileSystem, dependency, Package("A", 8, 0, 6), TestContext.Current.CancellationToken);

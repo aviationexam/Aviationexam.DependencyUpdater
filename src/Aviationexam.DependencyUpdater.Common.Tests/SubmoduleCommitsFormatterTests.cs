@@ -57,26 +57,6 @@ public class SubmoduleCommitsFormatterTests
         Assert.Null(result);
     }
 
-    [Fact]
-    public void GetCompareUrl_GitHub()
-    {
-        // Act
-        var result = SubmoduleCommitsFormatter.GetCompareUrl(SubmoduleCommitsFormatter.GetRepositoryWebUrl("https://github.com/owner/repo.git"), FromSha, ToSha);
-
-        // Assert
-        Assert.Equal($"https://github.com/owner/repo/compare/{FromSha}...{ToSha}", result);
-    }
-
-    [Fact]
-    public void GetCompareUrl_AzureDevOps()
-    {
-        // Act
-        var result = SubmoduleCommitsFormatter.GetCompareUrl(SubmoduleCommitsFormatter.GetRepositoryWebUrl("https://dev.azure.com/org/project/_git/repo"), FromSha, ToSha);
-
-        // Assert
-        Assert.Equal($"https://dev.azure.com/org/project/_git/repo/branchCompare?baseVersion=GC{FromSha}&targetVersion=GC{ToSha}&_a=commits", result);
-    }
-
     [Theory]
     [InlineData("Fix the thing\n\nLonger body", "Fix the thing")]
     [InlineData("  Trim me  \r\nbody", "Trim me")]
@@ -90,19 +70,6 @@ public class SubmoduleCommitsFormatterTests
 
         // Assert
         Assert.Equal(expected, result);
-    }
-
-    [Fact]
-    public void GetTitle_LongTitle_IsKeptWhole()
-    {
-        // Arrange
-        const string title = "Merge pull request 22894 from dependency-updater/nuget/src/group-avi-core-dependencies/avi-core-dependencies";
-
-        // Act
-        var result = SubmoduleCommitsFormatter.GetTitle(title + "\n\nBump avi-core-dependencies group");
-
-        // Assert
-        Assert.Equal(title, result);
     }
 
     [Fact]

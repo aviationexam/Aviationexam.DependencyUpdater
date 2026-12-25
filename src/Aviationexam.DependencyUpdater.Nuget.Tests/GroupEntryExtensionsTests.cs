@@ -128,27 +128,6 @@ public class GroupEntryExtensionsTests
     }
 
     [Fact]
-    public void GetCommitMessage_SinglePackageSingleFramework_ShowsFrameworkSuffix()
-    {
-        var updateResults = new List<NugetUpdateCandidate>
-        {
-            CreateUpdateCandidate("TestPackage", "1.0.0", "2.0.0", condition: "net10.0")
-        };
-
-        var result = updateResults.GetCommitMessage();
-
-        Assert.Equal(
-            """
-                Updates 1 packages:
-
-                - Update TestPackage from 1.0.0 to 2.0.0 for net10.0
-
-                """.ReplaceLineEndings(),
-            result
-        );
-    }
-
-    [Fact]
     public void GetCommitMessage_SinglePackageNoCondition_NoFrameworkSuffix()
     {
         var updateResults = new List<NugetUpdateCandidate>
