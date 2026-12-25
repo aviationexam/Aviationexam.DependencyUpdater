@@ -32,6 +32,7 @@ public sealed class DependencyAnalyzer(
     )
     {
         var ignoreResolver = ignoreResolverFactory.Create(ignoreEntries);
+        var packageCatalog = new PackageCatalog(targetFrameworksResolver);
 
         nugetUpdaterContext = await dependencyTreeResolver.ResolveTargetFrameworksAsync(
             nugetUpdaterContext,
@@ -45,6 +46,7 @@ public sealed class DependencyAnalyzer(
             nugetUpdaterContext,
             sourceRepositories,
             ignoreResolver,
+            packageCatalog,
             cachingConfiguration,
             cancellationToken
         );
@@ -69,21 +71,17 @@ public sealed class DependencyAnalyzer(
             sourceRepositories,
             nugetUpdaterContext,
             packageDependencies,
+            packageCatalog,
             cachingConfiguration,
             cancellationToken
         );
 
         ResolveUnknownFlags(packageDependencies, packageFlags);
 
-        foreach (var (package, dependencies) in possiblePackageVersionsResult.CurrentDependencies)
-        {
-            packageDependencies.TryAdd(package, dependencies);
-        }
-
         return new DependencyAnalysisResult(
             possiblePackageVersionsResult.DependencyToUpdate,
             packageFlags,
-            packageDependencies
+            packageCatalog
         );
     }
 
@@ -91,13 +89,13 @@ public sealed class DependencyAnalyzer(
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         IgnoreResolver ignoreResolver,
+        PackageCatalog packageCatalog,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
     )
     {
         var dependencies = nugetUpdaterContext.MapSourceToDependency(logger);
         var results = new ConcurrentBag<KeyValuePair<UpdateCandidate, IReadOnlyCollection<PossiblePackageVersion>>>();
-        var currentDependencies = new ConcurrentDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>>();
 
         // Limit parallelism to avoid overwhelming system resources
         var parallelOptions = new ParallelOptions
@@ -139,15 +137,9 @@ public sealed class DependencyAnalyzer(
 
                 var currentVersion = versions.AsValueEnumerable().SingleOrDefault(x => dependencyVersion is not null && dependencyVersion == x);
 
-                if (currentVersion is not null)
+                foreach (var version in versions)
                 {
-                    foreach (var targetFramework in dependency.TargetFrameworks)
-                    {
-                        foreach (var dependencySet in targetFrameworksResolver.GetPreferredDependencySets(currentVersion.DependencySets, [targetFramework]))
-                        {
-                            currentDependencies.TryAdd((new Package(dependencyName, dependencyVersion!), targetFramework), dependencySet.Packages);
-                        }
-                    }
+                    packageCatalog.Add(dependencyName, version, version);
                 }
 
                 if (futureVersions.Count == 0)
@@ -181,8 +173,7 @@ public sealed class DependencyAnalyzer(
             results.AsValueEnumerable()
                 .OrderBy(r => r.Key.NugetDependency.NugetPackage.GetPackageName())
                 .ToDictionary(),
-            GetCurrentPackageVersions(nugetUpdaterContext.Dependencies),
-            currentDependencies
+            GetCurrentPackageVersions(nugetUpdaterContext.Dependencies)
         );
     }
 
@@ -230,6 +221,7 @@ public sealed class DependencyAnalyzer(
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         NugetUpdaterContext context,
         IDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>> packageDependencies,
+        PackageCatalog packageCatalog,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
     )
@@ -251,6 +243,7 @@ public sealed class DependencyAnalyzer(
                     cancellationToken
                 );
                 packagesMetadata.Add(package, packageMetadata);
+                packageCatalog.Add(package.Name, package.Version, packageMetadata);
             }
 
             if (packageMetadata is not null)

@@ -7,94 +7,89 @@ using System.Linq;
 namespace Aviationexam.DependencyUpdater.Nuget.Projects;
 
 /// <summary>
-/// Knows which declared packages are restored together, for each target framework of each project.
+/// Knows which projects are restored together, for each target framework of each project.
 /// </summary>
 public sealed class ProjectGraph
 {
     private readonly ILookup<string, EvaluatedProject> _projects;
-    private readonly ILookup<PackageDeclaration, ProjectNode> _nodes;
+    private readonly ILookup<PackageDeclaration, (EvaluatedProject Project, bool IsReferenced)> _declarations;
 
     public static ProjectGraph Empty { get; } = new([]);
 
-    public IReadOnlyCollection<ProjectNode> Nodes { get; }
+    public IReadOnlyCollection<EvaluatedProject> Projects { get; }
 
     public ProjectGraph(IReadOnlyCollection<EvaluatedProject> projects)
     {
+        Projects = projects;
         _projects = projects.ToLookup(x => x.Context.ProjectPath);
-        Nodes = [.. projects.Select(x => new ProjectNode(x.Context, GetRestoredPackages(x)))];
-        _nodes = Nodes
-            .SelectMany(node => node.Packages.Values
-                .SelectMany(x => x.Package.Declarations)
-                .Select(declaration => (Declaration: declaration, Node: node))
+        _declarations = projects
+            .SelectMany(project => GetRestoredPackages(project)
+                .Where(x => x.Declaration is not null)
+                .Select(x => (Declaration: x.Declaration!, Project: project, x.IsReferenced))
             )
-            .ToLookup(x => x.Declaration, x => x.Node);
+            .ToLookup(x => x.Declaration, x => (x.Project, x.IsReferenced));
     }
 
     /// <summary>
-    /// Gets the projects whose restore uses the version set by the declaration.
+    /// Gets the projects whose restore can use the version set by the declaration.
     /// </summary>
-    public IEnumerable<ProjectNode> GetNodes(PackageDeclaration declaration) => _nodes[declaration];
+    public IEnumerable<EvaluatedProject> GetProjects(PackageDeclaration declaration) => _declarations[declaration]
+        .Select(x => x.Project)
+        .Distinct();
 
     /// <summary>
     /// Gets the target frameworks the declared package must support.
     /// </summary>
     public IReadOnlyCollection<NugetTargetFramework> GetTargetFrameworks(PackageDeclaration declaration) =>
     [
-        .. GetNodes(declaration)
-            .Where(x => x.Packages[declaration.PackageName].Package.IsReferenced)
-            .Select(x => x.Context.TargetFramework)
+        .. _declarations[declaration]
+            .Where(x => x.IsReferenced)
+            .Select(x => x.Project.Context.TargetFramework)
             .Distinct()
             .Order(StringComparer.Ordinal)
             .Select(x => new NugetTargetFramework(x)),
     ];
 
-    private Dictionary<string, RestoredPackage> GetRestoredPackages(EvaluatedProject project)
-    {
-        var packages = project.Packages.Values.ToDictionary(
-            x => x.Name,
-            x => new RestoredPackage(x, x.IsReferenced ? 1 : null),
-            StringComparer.OrdinalIgnoreCase
-        );
+    /// <summary>
+    /// Gets the packages declared by the project and by the projects it references.
+    /// </summary>
+    public IEnumerable<ProjectPackage> GetRestoredPackages(EvaluatedProject project) => project.Packages.Values
+        .Concat(GetReferencedProjects(project).SelectMany(x => x.Packages.Values.Where(package => package is { IsReferenced: true, IsPrivate: false })));
 
-        var visitedProjects = new HashSet<string> { project.Context.ProjectPath };
-        var references = new Queue<(string ProjectPath, int Depth)>(project.ProjectReferences.Select(x => (x.ProjectPath, 1)));
+    /// <summary>
+    /// Gets the evaluation of a referenced project that NuGet uses.
+    /// NuGet selects it by the target framework of the restored project, even when another project is between them.
+    /// </summary>
+    public EvaluatedProject? GetReferencedProject(ProjectReference reference, string restoredTargetFramework) => NuGetFrameworkUtility.GetNearest(
+        _projects[reference.ProjectPath],
+        NuGetFramework.Parse(restoredTargetFramework),
+        x => NuGetFramework.Parse(x.Context.TargetFramework)
+    );
+
+    private IReadOnlyCollection<EvaluatedProject> GetReferencedProjects(EvaluatedProject project)
+    {
+        var referencedProjects = new Dictionary<string, EvaluatedProject>();
+        var references = new Queue<ProjectReference>(project.ProjectReferences);
 
         while (references.TryDequeue(out var reference))
         {
             if (
-                !visitedProjects.Add(reference.ProjectPath)
-                || GetNearestTargetFramework(reference.ProjectPath, project.Context.TargetFramework) is not { } referencedProject
+                reference.ProjectPath == project.Context.ProjectPath
+                || referencedProjects.ContainsKey(reference.ProjectPath)
+                || GetReferencedProject(reference, project.Context.TargetFramework) is not { } referencedProject
             )
             {
                 continue;
             }
 
-            var depth = reference.Depth + 1;
-
-            foreach (var package in referencedProject.Packages.Values.Where(x => x is { IsReferenced: true, IsPrivate: false }))
-            {
-                if (!packages.TryGetValue(package.Name, out var restoredPackage))
-                {
-                    packages.Add(package.Name, new RestoredPackage(package, depth));
-                }
-                else if (!restoredPackage.Package.IsReferenced)
-                {
-                    packages[package.Name] = restoredPackage with { Package = restoredPackage.Package with { IsReferenced = true } };
-                }
-            }
+            referencedProjects.Add(reference.ProjectPath, referencedProject);
 
             foreach (var projectReference in referencedProject.ProjectReferences.Where(x => !x.IsPrivate))
             {
-                references.Enqueue((projectReference.ProjectPath, depth));
+                references.Enqueue(projectReference);
             }
         }
 
-        return packages;
+        return referencedProjects.Values;
     }
-
-    private EvaluatedProject? GetNearestTargetFramework(string projectPath, string targetFramework) => NuGetFrameworkUtility.GetNearest(
-        _projects[projectPath],
-        NuGetFramework.Parse(targetFramework),
-        x => NuGetFramework.Parse(x.Context.TargetFramework)
-    );
 }

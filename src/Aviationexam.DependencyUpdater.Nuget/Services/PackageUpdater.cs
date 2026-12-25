@@ -35,7 +35,7 @@ public sealed class PackageUpdater(
         bool executeRestore,
         string? restoreDirectory,
         Queue<(IReadOnlyCollection<NugetUpdateCandidate> NugetUpdateCandidates, GroupEntry GroupEntry)> groupedPackagesToUpdateQueue,
-        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>> packageDependencies,
+        PackageCatalog packageCatalog,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -55,7 +55,7 @@ public sealed class PackageUpdater(
                 restoreDirectory,
                 groupedPackagesToUpdate.GroupEntry,
                 groupedPackagesToUpdate.NugetUpdateCandidates,
-                packageDependencies,
+                packageCatalog,
                 nugetUpdaterContext,
                 sourceRepositories,
                 cachingConfiguration,
@@ -82,7 +82,7 @@ public sealed class PackageUpdater(
         string? restoreDirectory,
         GroupEntry groupEntry,
         IReadOnlyCollection<NugetUpdateCandidate> nugetUpdateCandidates,
-        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>> packageDependencies,
+        PackageCatalog packageCatalog,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -106,7 +106,7 @@ public sealed class PackageUpdater(
             authorEmail: gitMetadataConfig.CommitAuthorEmail
         );
 
-        var updateSelection = new UpdateSelector(nugetUpdaterContext.ProjectGraph, packageDependencies).Select([
+        var updateSelection = new UpdateSelector(nugetUpdaterContext.ProjectGraph, packageCatalog).Select([
             .. nugetUpdateCandidates.Where(x => gitWorkspace.IsPathInsideRepository(x.NugetDependency.NugetFile.GetFullPath(gitWorkspace.GetWorkspaceDirectory()))),
         ]);
         LogRejectedUpdates(updateSelection.RejectedUpdates);

@@ -5,6 +5,7 @@ using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Factories;
 using Aviationexam.DependencyUpdater.Nuget.Grouping;
 using Aviationexam.DependencyUpdater.Nuget.Services;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ZLinq;
@@ -18,6 +19,7 @@ public sealed class NugetUpdater(
     NugetVersionFetcherFactory nugetVersionFetcherFactory,
     DependencyAnalyzer dependencyAnalyzer,
     PackageGrouper packageGrouper,
+    PackageCatalogLoader packageCatalogLoader,
     PackageUpdater packageUpdater,
     PullRequestManager pullRequestManager
 )
@@ -73,6 +75,16 @@ public sealed class NugetUpdater(
             packageConfig.GroupEntries
         );
 
+        // Read the dependencies needed to check that the updated packages can be restored
+        await packageCatalogLoader.LoadAsync(
+            dependencyAnalysisResult.PackageCatalog,
+            [.. groupedPackagesToUpdate.SelectMany(x => x.NugetUpdateCandidates)],
+            nugetUpdaterContext,
+            sourceRepositories,
+            cachingConfiguration,
+            cancellationToken
+        );
+
         // Process package updates and create pull requests
         var updatedPullRequests = await packageUpdater.ProcessPackageUpdatesAsync(
             sourceVersioning,
@@ -83,7 +95,7 @@ public sealed class NugetUpdater(
             packageConfig.ExecuteRestore,
             packageConfig.RestoreDirectory,
             groupedPackagesToUpdate,
-            dependencyAnalysisResult.PackageDependencies,
+            dependencyAnalysisResult.PackageCatalog,
             nugetUpdaterContext,
             sourceRepositories,
             cachingConfiguration,

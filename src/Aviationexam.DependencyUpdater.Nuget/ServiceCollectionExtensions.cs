@@ -25,6 +25,7 @@ public static class ServiceCollectionExtensions
         .AddScoped<NugetUpdater>()
         .AddScoped<DependencyAnalyzer>()
         .AddScoped<DependencyUpdateProcessor>()
+        .AddScoped<PackageCatalogLoader>()
         .AddScoped<NugetContextFactory>()
         .AddScoped<PackageFilterer>()
         .AddScoped<PackageUpdater>()
