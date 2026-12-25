@@ -1,4 +1,4 @@
-[![Build Status](https://github.com/aviationexam/Aviationexam.DependencyUpdater/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/aviationexam/Aviationexam.DependencyUpdater/actions/workflows/build.yml)
+[![Build Status](https://github.com/aviationexam/Aviationexam.DependencyUpdater/actions/workflows/pr-build.yml/badge.svg?event=merge_group)](https://github.com/aviationexam/Aviationexam.DependencyUpdater/actions/workflows/pr-build.yml?query=event%3Amerge_group)
 [![NuGet](https://img.shields.io/nuget/v/Aviationexam.DependencyUpdater.svg?style=flat-square&label=nuget)](https://www.nuget.org/packages/Aviationexam.DependencyUpdater/)
 [![feedz.io](https://img.shields.io/badge/endpoint.svg?url=https%3A%2F%2Ff.feedz.io%2Faviationexam%2Fdependency-updater%2Fshield%2FAviationexam.DependencyUpdater%2Flatest&label=Aviationexam.DependencyUpdater)](https://f.feedz.io/aviationexam/dependency-updater/packages/Aviationexam.DependencyUpdater/latest/download)
 
