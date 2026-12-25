@@ -26,11 +26,18 @@ public sealed class NugetContextFactory(
             .SelectMany(x => nugetConfigParser.Parse(repositoryConfig.RepositoryPath, x))
             .ToList();
 
-        var csprojDependencies = nugetFinder.GetAllCsprojFiles(repositoryConfig)
+        var projectReferences = nugetFinder.GetAllCsprojFiles(repositoryConfig)
             .AsValueEnumerable()
-            .SelectMany(x => nugetCsprojParser.Parse(repositoryConfig.RepositoryPath, x))
-            .Select(x => x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x)
+            .SelectMany(project => nugetCsprojParser.Parse(repositoryConfig.RepositoryPath, project)
+                .AsValueEnumerable()
+                .Select(x => (
+                    ProjectPath: project.RelativePath,
+                    Reference: x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x
+                ))
+                .ToList()
+            )
             .ToList();
+        var csprojDependencies = projectReferences.AsValueEnumerable().Select(x => x.Reference).ToList();
 
         var dotnetToolsDependencies = nugetFinder.GetDotnetTools(repositoryConfig)
             .AsValueEnumerable()
@@ -55,6 +62,9 @@ public sealed class NugetContextFactory(
         return new NugetUpdaterContext(
             nugetConfigurations,
             dependencies
-        );
+        )
+        {
+            ProjectReferences = projectReferences,
+        };
     }
 }

@@ -44,6 +44,7 @@ public static class ServiceCollectionExtensions
 #endif
         .AddKeyedScoped<IDependencyVersionsFetcher, DependencyVersionsFetcher>(IDependencyVersionsFetcher.Real)
         .AddScoped<TargetFrameworksResolver>()
+        .AddScoped<DependencyTreeResolver>()
         .AddScoped<IgnoredDependenciesResolver>()
         .AddScoped<NugetVersionWriter>()
         .AddScoped<NugetCsprojVersionWriter>()
