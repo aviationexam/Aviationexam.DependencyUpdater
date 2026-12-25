@@ -289,10 +289,10 @@ public sealed partial class ProjectEvaluator(
                     case "ItemGroup":
                         itemGroups.Add((element, filePath));
                         break;
-                    case "ImportGroup" when AppliesToProperties(element, filePath):
+                    case "ImportGroup" when MayApply(element, filePath):
                         EvaluateContainer(element, filePath);
                         break;
-                    case "Import" when element.Attribute("Sdk") is null && AppliesToProperties(element, filePath):
+                    case "Import" when element.Attribute("Sdk") is null && MayApply(element, filePath):
                         EvaluateFile(ResolveImport(element, filePath));
                         break;
                     case "Choose":
@@ -308,6 +308,9 @@ public sealed partial class ProjectEvaluator(
         }
 
         bool AppliesToProperties(XElement element, string filePath) => EvaluateCondition(element, filePath, properties) is true;
+
+        // A file imported under an unsupported condition is read, because it can contain packages of the project
+        bool MayApply(XElement element, string filePath) => EvaluateCondition(element, filePath, properties) is not false;
 
         // An unsupported condition keeps the package: an extra package blocks an update, a missing one lets a wrong update through
         IEnumerable<EvaluatedItem> GetItems(XElement itemGroup, string filePath)

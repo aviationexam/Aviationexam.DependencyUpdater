@@ -222,6 +222,7 @@ public sealed class ProjectEvaluatorTests
 
     [Theory]
     [InlineData("""<Import Project="..\Directory.Build.props" Condition="Exists('..\Directory.Build.props')" />""", "net8.0")]
+    [InlineData("""<Import Project="..\Directory.Build.props" Condition="HasTrailingSlash('shared/')" />""", "net8.0")]
     [InlineData("""<Import Project="..\Missing.props" Condition="Exists('..\Missing.props')" />""", "net9.0")]
     [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props', '$(MSBuildThisFileDirectory)'))" />""", "net10.0")]
     [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props'))" />""", "net10.0")]
