@@ -77,7 +77,7 @@ public sealed class NugetVersionWriter(
                 if (
                     dependencyPackage.MinVersion is { } minVersion
                     && groupPackageVersions.TryGetValue(dependencyPackage.Id, out var frameworkVersions)
-                    && frameworkVersions.TryGetValue(dependencySet.TargetFramework, out var currentVersion)
+                    && frameworkVersions.TryGetVersion(dependencySet.TargetFramework, out var currentVersion)
                     && minVersion > currentVersion
                 )
                 {

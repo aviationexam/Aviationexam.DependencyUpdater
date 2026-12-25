@@ -53,6 +53,7 @@ public partial class DependencyAnalyzerTests
             dependencyVersionsFetcher,
             futureVersionResolver,
             targetFrameworksResolver,
+            new DependencyTreeResolver(dependencyVersionsFetcher, targetFrameworksResolver, Substitute.For<ILogger<DependencyTreeResolver>>()),
             ignoreResolverFactory,
             dependencyUpdateProcessor,
             logger

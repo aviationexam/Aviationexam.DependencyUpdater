@@ -15,6 +15,8 @@ internal sealed class InMemoryPackageFeed : IDependencyVersionsFetcher, IEnumera
 {
     private readonly Dictionary<string, List<PackageVersionWithDependencySets>> _packages = new(StringComparer.OrdinalIgnoreCase);
 
+    public string? UnavailablePackage { get; set; }
+
     public void Add(Package package, IReadOnlyCollection<DependencySet> dependencySets)
     {
         if (!_packages.TryGetValue(package.Name, out var versions))
@@ -44,9 +46,11 @@ internal sealed class InMemoryPackageFeed : IDependencyVersionsFetcher, IEnumera
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
-    ) => Task.FromResult<IReadOnlyCollection<PackageVersionWithDependencySets>>(
-        _packages.GetValueOrDefault(dependency.NugetPackage.GetPackageName()) ?? []
-    );
+    ) => dependency.NugetPackage.GetPackageName() == UnavailablePackage
+        ? throw new InvalidOperationException("The feed is not available")
+        : Task.FromResult<IReadOnlyCollection<PackageVersionWithDependencySets>>(
+            _packages.GetValueOrDefault(dependency.NugetPackage.GetPackageName()) ?? []
+        );
 
     public Task<PackageVersionWithDependencySets?> FetchPackageMetadataAsync(
         Package package,
@@ -54,7 +58,9 @@ internal sealed class InMemoryPackageFeed : IDependencyVersionsFetcher, IEnumera
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
-    ) => Task.FromResult(
-        _packages.GetValueOrDefault(package.Name)?.SingleOrDefault(x => x.CompareTo(package.Version) == 0)
-    );
+    ) => package.Name == UnavailablePackage
+        ? throw new InvalidOperationException("The feed is not available")
+        : Task.FromResult(
+            _packages.GetValueOrDefault(package.Name)?.SingleOrDefault(x => x.CompareTo(package.Version) == 0)
+        );
 }

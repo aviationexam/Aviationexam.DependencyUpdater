@@ -26,11 +26,18 @@ public sealed class NugetContextFactory(
             .SelectMany(x => nugetConfigParser.Parse(repositoryConfig.RepositoryPath, x))
             .ToList();
 
-        var csprojDependencies = nugetFinder.GetAllCsprojFiles(repositoryConfig)
+        var projectReferences = nugetFinder.GetAllCsprojFiles(repositoryConfig)
             .AsValueEnumerable()
-            .SelectMany(x => nugetCsprojParser.Parse(repositoryConfig.RepositoryPath, x))
-            .Select(x => x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x)
+            .SelectMany(project => nugetCsprojParser.Parse(repositoryConfig.RepositoryPath, project)
+                .AsValueEnumerable()
+                .Select(x => (
+                    ProjectPath: project.RelativePath,
+                    Reference: x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x
+                ))
+                .ToList()
+            )
             .ToList();
+        var csprojDependencies = projectReferences.AsValueEnumerable().Select(x => x.Reference).ToList();
 
         var dotnetToolsDependencies = nugetFinder.GetDotnetTools(repositoryConfig)
             .AsValueEnumerable()
@@ -45,7 +52,9 @@ public sealed class NugetContextFactory(
                 IReadOnlyCollection<NugetTargetFramework> (x) => x.AsValueEnumerable().SelectMany(y => y.TargetFrameworks).Distinct().ToList()
             );
 
-        var dependencies = nugetFinder.GetDirectoryPackagesPropsFiles(repositoryConfig)
+        var centralPackageFiles = nugetFinder.GetDirectoryPackagesPropsFiles(repositoryConfig).AsValueEnumerable().ToList();
+
+        var dependencies = centralPackageFiles
             .AsValueEnumerable()
             .SelectMany(x => nugetDirectoryPackagesPropsParser.Parse(repositoryConfig.RepositoryPath, x, packagesTargetFrameworks, [NugetTargetFramework.Any]))
             .Concat(csprojDependencies.AsValueEnumerable().Where(x => x.NugetPackage is NugetPackageReference { VersionRange: not null }))
@@ -55,6 +64,13 @@ public sealed class NugetContextFactory(
         return new NugetUpdaterContext(
             nugetConfigurations,
             dependencies
-        );
+        )
+        {
+            ProjectReferences = projectReferences,
+            CentralPackageFiles = centralPackageFiles
+                .AsValueEnumerable()
+                .Select(x => (x.RelativePath, nugetDirectoryPackagesPropsParser.HasImport(repositoryConfig.RepositoryPath, x)))
+                .ToList(),
+        };
     }
 }

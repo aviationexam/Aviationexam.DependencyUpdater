@@ -1,7 +1,7 @@
 using Aviationexam.DependencyUpdater.Common;
+using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using System.Collections.Generic;
-using ZLinq;
 using PackageDependencyInfo = Aviationexam.DependencyUpdater.Common.PackageDependencyInfo;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Services;
@@ -24,11 +24,8 @@ public sealed class IgnoredDependenciesResolver
 
         // Get the current version for this specific target framework
         var currentVersion = currentPackageVersionsPerTargetFramework.TryGetValue(packageDependency.Id, out var packageVersions)
-            ? packageVersions
-                .AsValueEnumerable()
-                .Where(v => v.Key == targetFramework.TargetFramework)
-                .Select(kvp => kvp.Value)
-                .FirstOrDefault() ?? proposedVersion
+                             && packageVersions.TryGetVersion(targetFramework.TargetFramework, out var declaredVersion)
+            ? declaredVersion
             : proposedVersion;
 
         if (currentVersion > proposedVersion)

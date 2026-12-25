@@ -51,6 +51,20 @@ public sealed class TargetFrameworksResolver
         return nearestDependencySets;
     }
 
+    public IReadOnlyCollection<DependencySet> GetPreferredDependencySets(
+        IEnumerable<KeyValuePair<EPackageSource, IReadOnlyCollection<DependencySet>>> dependencySets,
+        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
+    ) => dependencySets
+        .AsValueEnumerable()
+        .OrderBy(x => x.Key switch
+        {
+            EPackageSource.Default => 0,
+            EPackageSource.Fallback => 1,
+            _ => throw new ArgumentOutOfRangeException(nameof(x.Key), x.Key, null),
+        })
+        .Select(x => GetNearestDependencySets(x.Value, targetFrameworks))
+        .FirstOrDefault() ?? [];
+
     private static NuGetFramework Parse(string targetFramework)
     {
         var framework = NuGetFramework.Parse(targetFramework, DefaultFrameworkNameProvider.Instance);

@@ -16,6 +16,7 @@ public sealed class DependencyAnalyzer(
     IDependencyVersionsFetcher dependencyVersionsFetcher,
     FutureVersionResolver futureVersionResolver,
     TargetFrameworksResolver targetFrameworksResolver,
+    DependencyTreeResolver dependencyTreeResolver,
     IgnoreResolverFactory ignoreResolverFactory,
     DependencyUpdateProcessor dependencyUpdateProcessor,
     ILogger<DependencyAnalyzer> logger
@@ -30,6 +31,13 @@ public sealed class DependencyAnalyzer(
     )
     {
         var ignoreResolver = ignoreResolverFactory.Create(ignoreEntries);
+
+        nugetUpdaterContext = await dependencyTreeResolver.ResolveTargetFrameworksAsync(
+            nugetUpdaterContext,
+            sourceRepositories,
+            cachingConfiguration,
+            cancellationToken
+        );
 
         // Resolve possible package versions
         var possiblePackageVersionsResult = await ResolvePossiblePackageVersionsAsync(
@@ -117,7 +125,7 @@ public sealed class DependencyAnalyzer(
                     .AsValueEnumerable()
                     .Select(x => new PossiblePackageVersion(
                         x,
-                        GetPreferredDependencySets(x.DependencySets, dependency.TargetFrameworks)
+                        targetFrameworksResolver.GetPreferredDependencySets(x.DependencySets, dependency.TargetFrameworks)
                     ))
                     .Where(x => x.CompatibleDependencySets.Count > 0)
                     .ToList();
@@ -195,21 +203,6 @@ public sealed class DependencyAnalyzer(
         return currentPackageVersions;
     }
 
-    private IReadOnlyCollection<DependencySet> GetPreferredDependencySets(
-        IEnumerable<KeyValuePair<EPackageSource, IReadOnlyCollection<DependencySet>>> dependencySets,
-        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
-    ) => dependencySets
-        .AsValueEnumerable()
-        .OrderBy(x => x.Key switch
-        {
-            EPackageSource.Default => 0,
-            EPackageSource.Fallback => 1,
-            _ => throw new ArgumentOutOfRangeException(nameof(x.Key), x.Key, null),
-        })
-        .Select(x => targetFrameworksResolver.GetNearestDependencySets(x.Value, targetFrameworks))
-        .FirstOrDefault() ?? [];
-
-
     private async Task ProcessDependenciesToCheckAsync(
         IgnoreResolver ignoreResolver,
         IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersionsPerTargetFramework,
@@ -268,7 +261,7 @@ public sealed class DependencyAnalyzer(
         IDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages
     )
     {
-        foreach (var dependencySet in GetPreferredDependencySets(packageVersion.DependencySets, targetFrameworks))
+        foreach (var dependencySet in targetFrameworksResolver.GetPreferredDependencySets(packageVersion.DependencySets, targetFrameworks))
         {
             var dependencies = dependencyUpdateProcessor.ProcessDependencySet(
                 ignoreResolver,
