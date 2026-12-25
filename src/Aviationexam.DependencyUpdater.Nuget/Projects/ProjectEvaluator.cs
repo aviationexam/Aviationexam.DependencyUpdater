@@ -215,12 +215,22 @@ public sealed partial class ProjectEvaluator(
             .Replace(@"\*\*/", "(.*/)?", StringComparison.Ordinal)
             .Replace(@"\*", "[^/]*", StringComparison.Ordinal);
 
-        return fileSystem
-            .EnumerateFiles(GetFullPath(directory), "*.csproj", new EnumerationOptions { RecurseSubdirectories = true })
-            .Select(x => Path.GetRelativePath(_repositoryPath, x))
-            .Where(x => Regex.IsMatch(
-                x.Replace(Path.DirectorySeparatorChar, '/'), $"^{expression}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)
-            ));
+        try
+        {
+            return
+            [
+                .. fileSystem
+                    .EnumerateFiles(GetFullPath(directory), "*.csproj", new EnumerationOptions { RecurseSubdirectories = true })
+                    .Select(x => Path.GetRelativePath(_repositoryPath, x))
+                    .Where(x => Regex.IsMatch(
+                        x.Replace(Path.DirectorySeparatorChar, '/'), $"^{expression}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)
+                    )),
+            ];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return [];
+        }
     }
 
     /// <returns>Null when the item does not set the metadata.</returns>

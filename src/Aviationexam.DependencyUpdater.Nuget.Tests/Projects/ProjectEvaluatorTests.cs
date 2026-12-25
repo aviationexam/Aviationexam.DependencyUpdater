@@ -508,6 +508,7 @@ public sealed class ProjectEvaluatorTests
     [InlineData("""<ProjectReference Include="..\Core\Core.csproj" /><ProjectReference Update="..\Core\Core.csproj" ReferenceOutputAssembly="false" />""", new string[0])]
     [InlineData("""<ProjectReference Include="..\Core\Core.csproj" ReferenceOutputAssembly="$(IsEnabled)" />""", new string[0])]
     [InlineData("""<ProjectReference Include="..\..\..\Outside.csproj" />""", new string[0])]
+    [InlineData("""<ProjectReference Include="..\Missing\*.csproj" />""", new string[0])]
     public void Evaluate_ProjectReferences_AreAppliedLikeInMsBuild(string items, string[] expected)
     {
         // Arrange

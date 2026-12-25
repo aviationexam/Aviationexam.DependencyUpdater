@@ -24,10 +24,16 @@ internal sealed class InMemoryFileSystem : IFileSystem
 
     public IEnumerable<string> EnumerateFiles(
         string path, string searchPattern, EnumerationOptions enumerationOptions
-    ) => _files.Keys
-        .Where(x => x.StartsWith(Path.GetFullPath($"{path}/"), StringComparison.Ordinal))
-        .Where(x => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(searchPattern, Path.GetFileName(x)))
-        .Order(StringComparer.Ordinal);
+    )
+    {
+        var files = _files.Keys.Where(x => x.StartsWith(Path.GetFullPath($"{path}/"), StringComparison.Ordinal)).ToList();
+
+        return files.Count == 0
+            ? throw new DirectoryNotFoundException(path)
+            : files
+                .Where(x => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(searchPattern, Path.GetFileName(x)))
+                .Order(StringComparer.Ordinal);
+    }
 
     public bool Exists(string path) => _files.ContainsKey(Path.GetFullPath(path));
 
