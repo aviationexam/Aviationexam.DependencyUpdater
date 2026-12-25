@@ -128,7 +128,10 @@ public class NugetDirectoryPackagesPropsVersionWriterTests
                 new NugetFile("Directory.Packages.props", ENugetFileType.DirectoryPackagesProps),
                 new NugetPackageReference("Microsoft.Extensions.Hosting", new VersionRange(new NuGetVersion("8.0.0"))),
                 [new NugetTargetFramework("net8.0")]
-            ),
+            )
+            {
+                DeclarationIndex = 1,
+            },
             new PossiblePackageVersion(
                 new PackageVersionWithDependencySets(
                     new PackageVersion(new Version("8.0.10"), false, [], NugetReleaseLabelComparer.Instance)

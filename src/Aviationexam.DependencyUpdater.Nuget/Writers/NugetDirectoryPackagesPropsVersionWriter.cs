@@ -1,7 +1,6 @@
 using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Interfaces;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
-using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using System.Collections.Generic;
 using System.IO;
@@ -10,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
-using ZLinq;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Writers;
 
@@ -31,12 +29,7 @@ public sealed class NugetDirectoryPackagesPropsVersionWriter(
 
         var doc = await XDocument.LoadAsync(fileStream, LoadOptions.PreserveWhitespace, cancellationToken);
 
-        // Find the matching PackageVersion element, considering target frameworks
-        var versionAttribute = FindMatchingPackageVersionAttribute(
-            doc,
-            packageName,
-            nugetUpdateCandidate.NugetDependency.TargetFrameworks
-        );
+        var versionAttribute = doc.FindVersionAttribute("PackageVersion", nugetUpdateCandidate.NugetDependency);
 
         if (versionAttribute is null)
         {
@@ -74,59 +67,5 @@ public sealed class NugetDirectoryPackagesPropsVersionWriter(
         }
 
         return ESetVersion.VersionSet;
-    }
-
-    private XAttribute? FindMatchingPackageVersionAttribute(
-        XDocument doc,
-        string packageName,
-        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
-    )
-    {
-        var packageVersionElements = doc
-            .Descendants()
-            .AsValueEnumerable()
-            .Where(e => e.Name.LocalName == "PackageVersion")
-            .Where(e => e.Attribute("Include")?.Value == packageName)
-            .ToList();
-
-        if (packageVersionElements.Count == 0)
-        {
-            return null;
-        }
-
-        // Multiple matches - need to find the one matching the target framework
-        // Priority:
-        // 1. PackageVersion element with matching Condition
-        // 2. PackageVersion in ItemGroup with matching Condition
-        // 3. PackageVersion without Condition (unconditional)
-
-        var targetFrameworkNames = targetFrameworks.AsValueEnumerable().Select(tf => tf.TargetFramework).ToHashSet();
-
-        foreach (var element in packageVersionElements)
-        {
-            var conditions = element.GetConditionsIncludingParents();
-            foreach (var condition in conditions)
-            {
-                if (
-                    ConditionalTargetFrameworkResolver.TryExtractTargetFramework(condition, out var conditionalTfm)
-                    && targetFrameworkNames.Contains(conditionalTfm)
-                )
-                {
-                    return element.Attribute("Version");
-                }
-            }
-        }
-
-        foreach (var element in packageVersionElements)
-        {
-            var conditions = element.GetConditionsIncludingParents();
-            if (conditions.Count == 0)
-            {
-                return element.Attribute("Version");
-            }
-        }
-
-        // Fallback: return the first match (shouldn't happen, but better than null)
-        return packageVersionElements[0].Attribute("Version");
     }
 }

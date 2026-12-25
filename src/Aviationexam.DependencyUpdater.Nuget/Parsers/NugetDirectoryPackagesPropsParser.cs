@@ -41,34 +41,32 @@ public class NugetDirectoryPackagesPropsParser(
         var doc = XDocument.Load(stream);
 
         return doc
-            .Descendants()
+            .GetPackageDeclarations("PackageVersion")
             .AsValueEnumerable()
-            .Where(e => e.Name.LocalName == "PackageVersion")
+            .Where(x => x.Element.Attribute("Version") is not null)
             .Select(x =>
             {
-                var packageName = x.Attribute("Include")?.Value;
-                return new
+                var condition = conditionalTargetFrameworkResolver.Resolve(x.Element.GetConditionsIncludingParents(), x.PackageName);
+
+                return new NugetDependency(
+                    nugetFile,
+                    new NugetPackageVersion(
+                        x.PackageName,
+                        new NuGetVersion(x.Element.Attribute("Version")!.Value),
+                        condition
+                    ),
+                    GetEffectiveTargetFrameworks(
+                        condition,
+                        x.PackageName,
+                        packagesTargetFrameworks,
+                        unreferencedTargetFrameworks
+                    )
+                )
                 {
-                    Include = packageName,
-                    Version = x.Attribute("Version")?.Value,
-                    Condition = conditionalTargetFrameworkResolver.Resolve(x.GetConditionsIncludingParents(), packageName),
+                    DeclarationIndex = x.DeclarationIndex,
+                    DeclarationConditions = x.Element.GetConditionsIncludingParents(),
                 };
             })
-            .Where(x => x.Include is not null && x.Version is not null)
-            .Select(x => new NugetDependency(
-                nugetFile,
-                new NugetPackageVersion(
-                    x.Include!,
-                    new NuGetVersion(x.Version!),
-                    x.Condition
-                ),
-                GetEffectiveTargetFrameworks(
-                    x.Condition,
-                    x.Include!,
-                    packagesTargetFrameworks,
-                    unreferencedTargetFrameworks
-                )
-            ))
             .ToList();
     }
 

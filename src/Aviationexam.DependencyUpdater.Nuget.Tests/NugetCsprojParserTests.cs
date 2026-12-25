@@ -245,7 +245,7 @@ public class NugetCsprojParserTests(
             ]),
             new NugetDependency(nugetFile, new NugetPackageReference("Microsoft.AspNetCore.WebUtilities", new NuGet.Versioning.VersionRange(new NuGet.Versioning.NuGetVersion("8.0.0")), "net8.0"), [
                 new NugetTargetFramework("net8.0"),
-            ]),
+            ]) { DeclarationIndex = 1 },
             new NugetDependency(nugetFile, new NugetPackageReference("Microsoft.Extensions.Hosting", null), [
                 new NugetTargetFramework("net8.0"),
                 new NugetTargetFramework("net9.0"),
@@ -305,7 +305,7 @@ public class NugetCsprojParserTests(
             ]),
             new NugetDependency(nugetFile, new NugetPackageReference("Microsoft.Extensions.Hosting", new NuGet.Versioning.VersionRange(new NuGet.Versioning.NuGetVersion("8.0.0")), "net8.0"), [
                 new NugetTargetFramework("net8.0"),
-            ]),
+            ]) { DeclarationIndex = 1 },
         ], response);
     }
 
@@ -375,7 +375,7 @@ public class NugetCsprojParserTests(
             ]),
             new NugetDependency(nugetFile, new NugetPackageReference("Microsoft.Extensions.Hosting", new NuGet.Versioning.VersionRange(new NuGet.Versioning.NuGetVersion("8.0.10")), "net8.0"), [
                 new NugetTargetFramework("net8.0"),
-            ]),
+            ]) { DeclarationIndex = 1 },
             new NugetDependency(nugetFile, new NugetPackageReference("Meziantou.Analyzer", new NuGet.Versioning.VersionRange(new NuGet.Versioning.NuGetVersion("2.0.177"))), [
                 new NugetTargetFramework("net8.0"),
                 new NugetTargetFramework("net9.0"),
