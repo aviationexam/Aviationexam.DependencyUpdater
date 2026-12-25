@@ -201,6 +201,6 @@ public sealed class DependencyUpdateProcessor(
         PackageVersion expectedVersion,
         NugetTargetFramework targetFramework
     ) => currentPackageVersionsPerTargetFramework.TryGetValue(packageId, out var frameworkVersions)
-         && frameworkVersions.TryGetVersion(targetFramework.TargetFramework, out var currentVersion)
+         && frameworkVersions.TryGetValue(targetFramework.TargetFramework, out var currentVersion)
          && currentVersion == expectedVersion;
 }
