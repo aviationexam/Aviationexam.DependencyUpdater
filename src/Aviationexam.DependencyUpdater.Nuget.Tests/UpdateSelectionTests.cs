@@ -580,6 +580,33 @@ public sealed class UpdateSelectionTests
         Assert.Equal(isUpdateAllowed ? [B4] : [], updates);
     }
 
+    [Fact]
+    public async Task CentralVersionReachedThroughProjectReference_UsesTargetFrameworksOfBothProjects()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { C1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(CentralVersion(C1), CentralVersion(B3)),
+            ["Library/Library.csproj"] = Project(NetStandard20, C1),
+            ["App/App.csproj"] = Project(Net80).Replace("<ItemGroup>", "<ItemGroup><ProjectReference Include=\"../Library/Library.csproj\" />", StringComparison.Ordinal),
+        });
+
+        // Act
+        var candidates = await SelectCandidatesAsync(feed, ignoreEntries: [], context);
+
+        // Assert
+        Assert.Equal(
+            [new NugetTargetFramework(Net80), new NugetTargetFramework(NetStandard20), NugetTargetFramework.Any],
+            Assert.Single(candidates).NugetDependency.TargetFrameworks
+        );
+    }
+
     private static NugetUpdaterContext ReadProjectsWithDifferentTargetFrameworks() => ReadRepository(new InMemoryFileSystem
     {
         ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1), CentralVersion(B3)),
