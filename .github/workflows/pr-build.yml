@@ -10,8 +10,6 @@ on:
     types: [checks_requested]
 
 permissions:
-  checks: write
-  pull-requests: write
   contents: read
 
 jobs:
@@ -33,6 +31,9 @@ jobs:
         run: dotnet restore --nologo
       - name: Build
         run: dotnet build --no-restore --nologo --configuration Release
+      - name: Test
+        run: dotnet test --no-build --configuration Release
+        timeout-minutes: 10
 
   code-style:
     runs-on: ubuntu-latest
