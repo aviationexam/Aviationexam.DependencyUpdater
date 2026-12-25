@@ -1,103 +1,63 @@
 using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using NuGet.Frameworks;
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using ZLinq;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Services;
 
 public sealed class TargetFrameworksResolver
 {
-    public IEnumerable<DependencySet> GetCompatibleDependencySets(
+    /// <summary>
+    /// Selects the dependency group NuGet restores for each target framework.
+    /// The returned sets are keyed by the requested target framework, not by the framework of the package group.
+    /// </summary>
+    /// <returns>One set per target framework, or an empty collection when the package does not support all of them.</returns>
+    public IReadOnlyCollection<DependencySet> GetNearestDependencySets(
         IReadOnlyCollection<DependencySet> dependencySets,
-        IReadOnlyCollection<NugetTargetFramework> dependencyTargetFrameworks
+        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
     )
     {
-        if (!dependencySets.AsValueEnumerable().Any())
+        if (targetFrameworks.Count == 0)
         {
-            return dependencyTargetFrameworks.AsValueEnumerable().Select(x => new DependencySet(
-                x.TargetFramework,
-                []
-            )).ToList();
+            targetFrameworks = [NugetTargetFramework.Any];
         }
 
-        var compatibleDependencySets = dependencySets.AsEnumerable();
+        var nearestDependencySets = new List<DependencySet>(targetFrameworks.Count);
 
-        foreach (var dependencyTargetFramework in dependencyTargetFrameworks)
+        foreach (var targetFramework in targetFrameworks.AsValueEnumerable().Distinct())
         {
-            var targetFramework = NuGetFramework.Parse(
-                dependencyTargetFramework.TargetFramework,
-                DefaultFrameworkNameProvider.Instance
+            if (dependencySets.Count == 0 || targetFramework == NugetTargetFramework.Any)
+            {
+                nearestDependencySets.Add(new DependencySet(targetFramework.TargetFramework, []));
+                continue;
+            }
+
+            var nearestDependencySet = NuGetFrameworkUtility.GetNearest(
+                dependencySets,
+                Parse(targetFramework.TargetFramework),
+                x => Parse(x.TargetFramework)
             );
 
-            compatibleDependencySets = GetCompatibleDependencySets(
-                targetFramework, compatibleDependencySets
-            );
+            if (nearestDependencySet is null)
+            {
+                return [];
+            }
+
+            nearestDependencySets.Add(nearestDependencySet with { TargetFramework = targetFramework.TargetFramework });
         }
 
-        return compatibleDependencySets;
+        return nearestDependencySets;
     }
 
-    private IEnumerable<DependencySet> GetCompatibleDependencySets(
-        NuGetFramework dependencyTargetFramework,
-        IEnumerable<DependencySet> dependencySets
-    ) => dependencySets.Where(ds =>
+    private static NuGetFramework Parse(string targetFramework)
     {
-        var dsFramework = NuGetFramework.Parse(ds.TargetFramework, DefaultFrameworkNameProvider.Instance);
-        return IsCompatible(dependencyTargetFramework, dsFramework);
-    });
+        var framework = NuGetFramework.Parse(targetFramework, DefaultFrameworkNameProvider.Instance);
 
-    private bool IsCompatible(
-        NuGetFramework dependencyTargetFramework,
-        NuGetFramework packageVersionNuGetFramework
-    ) => DefaultCompatibilityProvider.Instance.IsCompatible(
-        dependencyTargetFramework, packageVersionNuGetFramework
-    );
-
-    /// <summary>
-    /// Gets all target frameworks that should be checked for version conflicts.
-    /// For example, for net10.0, this returns net10.0 and netstandard frameworks,
-    /// but NOT net9.0 or net11.0 (different .NET versions should have independent versions).
-    /// This is used for version conflict checking across compatible frameworks.
-    /// </summary>
-    public IEnumerable<string> GetCompatibleTargetFrameworks(
-        IReadOnlyCollection<NugetTargetFramework> targetFrameworks,
-        IReadOnlyCollection<string> availableFrameworks
-    )
-    {
-        var compatibleFrameworks = new HashSet<string>();
-
-        foreach (var targetFramework in targetFrameworks)
-        {
-            var nugetFramework = NuGetFramework.Parse(
-                targetFramework.TargetFramework,
-                DefaultFrameworkNameProvider.Instance
-            );
-
-            // Add the target framework itself
-            compatibleFrameworks.Add(targetFramework.TargetFramework);
-
-            // Find all available frameworks that should be checked for version conflicts
-            foreach (var availableFramework in availableFrameworks)
-            {
-                var availableNugetFramework = NuGetFramework.Parse(
-                    availableFramework,
-                    DefaultFrameworkNameProvider.Instance
-                );
-
-                // Only include frameworks that:
-                // 1. Can be consumed by the target framework (target is compatible with available)
-                // 2. Are NOT a different version of the same framework family
-                //    (e.g., don't include net9.0 when checking net10.0)
-
-                if (DefaultCompatibilityProvider.Instance.IsCompatible(nugetFramework, availableNugetFramework))
-                {
-                    compatibleFrameworks.Add(availableFramework);
-                }
-            }
-        }
-
-        return compatibleFrameworks;
+        // The SDK restores net8.0-windows as net8.0-windows7.0
+        return framework is { Platform: "windows", PlatformVersion: { Major: 0, Minor: 0 } }
+            ? new NuGetFramework(framework.Framework, framework.Version, framework.Platform, new Version(7, 0))
+            : framework;
     }
 }

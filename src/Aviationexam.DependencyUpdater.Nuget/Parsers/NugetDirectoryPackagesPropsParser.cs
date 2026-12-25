@@ -21,7 +21,7 @@ public class NugetDirectoryPackagesPropsParser(
         string repositoryPath,
         NugetFile nugetFile,
         IReadOnlyDictionary<string, IReadOnlyCollection<NugetTargetFramework>> packagesTargetFrameworks,
-        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
+        IReadOnlyCollection<NugetTargetFramework> unreferencedTargetFrameworks
     )
     {
         var directoryPackagesPropsFilePath = nugetFile.GetFullPath(repositoryPath);
@@ -66,7 +66,7 @@ public class NugetDirectoryPackagesPropsParser(
                     x.Condition,
                     x.Include!,
                     packagesTargetFrameworks,
-                    targetFrameworks
+                    unreferencedTargetFrameworks
                 )
             ))
             .ToList();
@@ -76,7 +76,7 @@ public class NugetDirectoryPackagesPropsParser(
         string? conditionalTargetFramework,
         string packageName,
         IReadOnlyDictionary<string, IReadOnlyCollection<NugetTargetFramework>> packagesTargetFrameworks,
-        IReadOnlyCollection<NugetTargetFramework> defaultTargetFrameworks
+        IReadOnlyCollection<NugetTargetFramework> unreferencedTargetFrameworks
     )
     {
         // If there's a condition, try to extract the target framework
@@ -85,12 +85,8 @@ public class NugetDirectoryPackagesPropsParser(
             return [new NugetTargetFramework(conditionalTargetFramework)];
         }
 
-        // Fall back to default behavior
-        if (packagesTargetFrameworks.TryGetValue(packageName, out var packageTargetFrameworks))
-        {
-            return packageTargetFrameworks.AsValueEnumerable().Union(defaultTargetFrameworks).ToList();
-        }
-
-        return defaultTargetFrameworks;
+        return packagesTargetFrameworks.TryGetValue(packageName, out var packageTargetFrameworks)
+            ? packageTargetFrameworks
+            : unreferencedTargetFrameworks;
     }
 }

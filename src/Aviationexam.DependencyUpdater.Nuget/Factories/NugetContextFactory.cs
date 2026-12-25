@@ -29,6 +29,7 @@ public sealed class NugetContextFactory(
         var csprojDependencies = nugetFinder.GetAllCsprojFiles(repositoryConfig)
             .AsValueEnumerable()
             .SelectMany(x => nugetCsprojParser.Parse(repositoryConfig.RepositoryPath, x))
+            .Select(x => x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x)
             .ToList();
 
         var dotnetToolsDependencies = nugetFinder.GetDotnetTools(repositoryConfig)
@@ -46,7 +47,7 @@ public sealed class NugetContextFactory(
 
         var dependencies = nugetFinder.GetDirectoryPackagesPropsFiles(repositoryConfig)
             .AsValueEnumerable()
-            .SelectMany(x => nugetDirectoryPackagesPropsParser.Parse(repositoryConfig.RepositoryPath, x, packagesTargetFrameworks, defaultTargetFrameworks))
+            .SelectMany(x => nugetDirectoryPackagesPropsParser.Parse(repositoryConfig.RepositoryPath, x, packagesTargetFrameworks, [NugetTargetFramework.Any]))
             .Concat(csprojDependencies.AsValueEnumerable().Where(x => x.NugetPackage is NugetPackageReference { VersionRange: not null }))
             .Concat(dotnetToolsDependencies)
             .ToList();

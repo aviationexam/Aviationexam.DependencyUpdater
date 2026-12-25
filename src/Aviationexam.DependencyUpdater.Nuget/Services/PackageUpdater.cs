@@ -107,7 +107,7 @@ public sealed class PackageUpdater(
         );
 
         // Create a mutable copy of the current package versions for tracking updates
-        var mutablePackageVersions = new Dictionary<string, IDictionary<string, PackageVersion>>();
+        var mutablePackageVersions = new Dictionary<string, IDictionary<string, PackageVersion>>(StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in currentPackageVersions)
         {
             mutablePackageVersions[kvp.Key] = new Dictionary<string, PackageVersion>(kvp.Value);
@@ -216,7 +216,6 @@ public sealed class PackageUpdater(
         if (
             !nugetVersionWriter.IsCompatibleWithCurrentVersions(
                 nugetUpdateCandidate.PossiblePackageVersion,
-                nugetUpdateCandidate.NugetDependency.TargetFrameworks,
                 groupPackageVersions,
                 out var conflictingPackageVersion
             )

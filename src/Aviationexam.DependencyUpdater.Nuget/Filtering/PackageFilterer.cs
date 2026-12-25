@@ -1,5 +1,4 @@
 using Aviationexam.DependencyUpdater.Common;
-using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using System.Collections.Generic;
 using ZLinq;
@@ -16,23 +15,19 @@ public sealed class PackageFilterer
         {
             var newPossiblePackageVersions = possiblePackageVersions
                 .AsValueEnumerable()
-                .Select(possiblePackageVersion => possiblePackageVersion with
-                {
-                    CompatibleDependencySets =
-                    [
-                        .. possiblePackageVersion
-                            .CompatibleDependencySets
-                            .AsValueEnumerable()
-                            .Where(group => group.Packages.AsValueEnumerable().All(package =>
-                                // Check if all target frameworks have valid flags for this package
-                                dependencyAnalysisResult.PackageFlags.TryGetValue(new Package(package.Id, package.MinVersion!), out var frameworkFlags)
-                                // Ensure all target frameworks for this dependency have valid flags
-                                && frameworkFlags.TryGetCompatibleFramework(new NugetTargetFramework(group.TargetFramework), out var flag)
+                .Where(possiblePackageVersion =>
+                    possiblePackageVersion.CompatibleDependencySets.Count > 0
+                    && possiblePackageVersion.CompatibleDependencySets.AsValueEnumerable().All(dependencySet =>
+                        dependencySet.Packages.AsValueEnumerable().All(package =>
+                            package.MinVersion is null
+                            || (
+                                dependencyAnalysisResult.PackageFlags.TryGetValue(new Package(package.Id, package.MinVersion), out var frameworkFlags)
+                                && frameworkFlags.TryGetValue(new NugetTargetFramework(dependencySet.TargetFramework), out var flag)
                                 && flag is EDependencyFlag.Valid
-                            )),
-                    ],
-                })
-                .Where(x => x.CompatibleDependencySets.Count > 0)
+                            )
+                        )
+                    )
+                )
                 .ToList();
 
             if (newPossiblePackageVersions.Count > 0)

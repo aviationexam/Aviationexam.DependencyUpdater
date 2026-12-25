@@ -3,13 +3,11 @@ using Aviationexam.DependencyUpdater.Interfaces;
 using Aviationexam.DependencyUpdater.Interfaces.Repository;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Models;
-using Aviationexam.DependencyUpdater.Nuget.Services;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
-using ZLinq;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Writers;
 
@@ -17,8 +15,7 @@ public sealed class NugetVersionWriter(
     NugetDirectoryPackagesPropsVersionWriter directoryPackagesPropsVersionWriter,
     NugetCsprojVersionWriter csprojVersionWriter,
     DotnetToolsVersionWriter dotnetToolsVersionWriter,
-    Optional<IPackageFeedClient> optionalPackageFeedClient,
-    TargetFrameworksResolver targetFrameworksResolver
+    Optional<IPackageFeedClient> optionalPackageFeedClient
 )
 {
     public async Task<ESetVersion> TrySetVersion(
@@ -31,7 +28,6 @@ public sealed class NugetVersionWriter(
         if (
             !IsCompatibleWithCurrentVersions(
                 nugetUpdateCandidate.PossiblePackageVersion,
-                nugetUpdateCandidate.NugetDependency.TargetFrameworks,
                 groupPackageVersions,
                 out _
             )
@@ -70,7 +66,6 @@ public sealed class NugetVersionWriter(
 
     public bool IsCompatibleWithCurrentVersions(
         PossiblePackageVersion possiblePackageVersion,
-        IReadOnlyCollection<NugetTargetFramework> targetFrameworks,
         IDictionary<string, IDictionary<string, PackageVersion>> groupPackageVersions,
         [NotNullWhen(false)] out Package? conflictingPackageVersion
     )
@@ -79,31 +74,15 @@ public sealed class NugetVersionWriter(
         {
             foreach (var dependencyPackage in dependencySet.Packages)
             {
-                if (groupPackageVersions.TryGetValue(dependencyPackage.Id, out var frameworkVersions))
+                if (
+                    dependencyPackage.MinVersion is { } minVersion
+                    && groupPackageVersions.TryGetValue(dependencyPackage.Id, out var frameworkVersions)
+                    && frameworkVersions.TryGetValue(dependencySet.TargetFramework, out var currentVersion)
+                    && minVersion > currentVersion
+                )
                 {
-                    // Get all compatible target frameworks for version checking
-                    var compatibleFrameworks = targetFrameworksResolver.GetCompatibleTargetFrameworks(
-                        targetFrameworks,
-                        [.. frameworkVersions.Keys.AsValueEnumerable().Intersect(targetFrameworks.AsValueEnumerable().Select(x => x.TargetFramework))]
-                    );
-
-                    foreach (var tfm in compatibleFrameworks)
-                    {
-                        if (frameworkVersions.TryGetValue(tfm, out var dependencyCurrentVersion))
-                        {
-                            if (
-                                dependencyPackage.MinVersion is { } dependencyPackageVersion
-                                && dependencyPackageVersion > dependencyCurrentVersion
-                            )
-                            {
-                                conflictingPackageVersion = new Package(
-                                    dependencyPackage.Id,
-                                    dependencyPackageVersion
-                                );
-                                return false;
-                            }
-                        }
-                    }
+                    conflictingPackageVersion = new Package(dependencyPackage.Id, minVersion);
+                    return false;
                 }
             }
         }
