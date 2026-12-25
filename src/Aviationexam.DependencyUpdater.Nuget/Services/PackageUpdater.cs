@@ -204,7 +204,7 @@ public sealed class PackageUpdater(
         foreach (var (candidate, context, reason) in rejectedUpdates)
         {
             logger.LogError(
-                "Cannot update '{PackageName}' to version '{Version}' in project '{ProjectPath}' ({TargetFramework}): {Reason}",
+                "Cannot update '{PackageName}' to version '{Version}' in project '{ProjectPath}' ({TargetFramework}): {Reason}. Packages that can only be updated together must be in one group",
                 candidate.NugetDependency.NugetPackage.GetPackageName(),
                 candidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion(),
                 context.ProjectPath,
