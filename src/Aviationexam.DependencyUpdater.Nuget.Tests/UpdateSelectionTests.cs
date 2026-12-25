@@ -350,8 +350,8 @@ public sealed class UpdateSelectionTests
         };
         var context = ReadRepository(new InMemoryFileSystem
         {
-            ["First/Directory.Packages.props"] = CentralVersions(CentralVersion(C2)),
-            ["First/First.csproj"] = Project(Net80, C2),
+            ["Unrelated/Directory.Packages.props"] = CentralVersions(CentralVersion(C2)),
+            ["Unrelated/Unrelated.csproj"] = Project(Net80, C2),
             ["Second/Directory.Packages.props"] = CentralVersions(CentralVersion(Near), CentralVersion(B3)),
             ["Second/Second.csproj"] = Project(Net80, Near),
         });
@@ -529,6 +529,30 @@ public sealed class UpdateSelectionTests
 
         // Assert
         Assert.Contains(candidates, x => x.NugetDependency.NugetPackage.GetPackageName() == B3.Name);
+    }
+
+    [Fact]
+    public async Task CentralVersionIsForOtherTargetFramework_DoesNotBlockUpdate()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(Net80, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1), CentralVersion(B3, $"'$(TargetFramework)' == '{Net80}'")),
+            ["Project.csproj"] = Project(Net100, A1),
+        });
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
+
+        // Assert
+        Assert.Equal([A2], updates);
     }
 
     [Theory]
