@@ -20,8 +20,7 @@ public class NugetDirectoryPackagesPropsParser(
     public IEnumerable<NugetDependency> Parse(
         string repositoryPath,
         NugetFile nugetFile,
-        IReadOnlyDictionary<string, IReadOnlyCollection<NugetTargetFramework>> packagesTargetFrameworks,
-        IReadOnlyCollection<NugetTargetFramework> unreferencedTargetFrameworks
+        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
     )
     {
         var directoryPackagesPropsFilePath = nugetFile.GetFullPath(repositoryPath);
@@ -56,12 +55,7 @@ public class NugetDirectoryPackagesPropsParser(
                         x.Version!,
                         condition
                     ),
-                    GetEffectiveTargetFrameworks(
-                        condition,
-                        x.PackageName,
-                        packagesTargetFrameworks,
-                        unreferencedTargetFrameworks
-                    )
+                    string.IsNullOrEmpty(condition) ? targetFrameworks : [new NugetTargetFramework(condition)]
                 )
                 {
                     DeclarationIndex = x.DeclarationIndex,
@@ -85,23 +79,5 @@ public class NugetDirectoryPackagesPropsParser(
         }
 
         return null;
-    }
-
-    private IReadOnlyCollection<NugetTargetFramework> GetEffectiveTargetFrameworks(
-        string? conditionalTargetFramework,
-        string packageName,
-        IReadOnlyDictionary<string, IReadOnlyCollection<NugetTargetFramework>> packagesTargetFrameworks,
-        IReadOnlyCollection<NugetTargetFramework> unreferencedTargetFrameworks
-    )
-    {
-        // If there's a condition, try to extract the target framework
-        if (!string.IsNullOrEmpty(conditionalTargetFramework))
-        {
-            return [new NugetTargetFramework(conditionalTargetFramework)];
-        }
-
-        return packagesTargetFrameworks.TryGetValue(packageName, out var packageTargetFrameworks)
-            ? packageTargetFrameworks
-            : unreferencedTargetFrameworks;
     }
 }

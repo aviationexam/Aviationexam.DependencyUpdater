@@ -19,6 +19,12 @@ public static partial class MsBuildExpression
     [GeneratedRegex(@"\$\(\[MSBuild\]::IsTargetFrameworkCompatible\(\s*'(?<target>[^']*)'\s*,\s*'(?<candidate>[^']*)'\s*\)\)", Options, matchTimeoutMilliseconds: 100)]
     private static partial Regex IsTargetFrameworkCompatibleRegex();
 
+    [GeneratedRegex(@"\$\((?<name>[a-z_][\w\-]*)\.(?<method>StartsWith|EndsWith|Contains)\(\s*(?<quote>['""`])(?<value>[^'""`$]*)\k<quote>\s*\)\)", Options, matchTimeoutMilliseconds: 100)]
+    private static partial Regex StringMethodRegex();
+
+    [GeneratedRegex(@"\bExists\(\s*'(?<path>[^']*)'\s*\)", Options, matchTimeoutMilliseconds: 100)]
+    private static partial Regex ExistsRegex();
+
     [GeneratedRegex(@"\G\s*(?<token>'[^']*'|\$\([a-z_][\w\-]*\)|==|!=|[()!]|[\w.\-]+)\s*", Options, matchTimeoutMilliseconds: 100)]
     private static partial Regex TokenRegex();
 
@@ -30,8 +36,15 @@ public static partial class MsBuildExpression
         x => properties.GetValueOrDefault(x.Groups["name"].Value, string.Empty)
     );
 
+    /// <param name="condition">The condition</param>
+    /// <param name="properties">The property values</param>
+    /// <param name="fileExists">Checks a path relative to the file that contains the condition</param>
     /// <returns>Null when the condition uses an unsupported expression.</returns>
-    public static bool? EvaluateCondition(string? condition, IReadOnlyDictionary<string, string> properties)
+    public static bool? EvaluateCondition(
+        string? condition,
+        IReadOnlyDictionary<string, string> properties,
+        Func<string, bool> fileExists
+    )
     {
         if (string.IsNullOrWhiteSpace(condition))
         {
@@ -42,6 +55,17 @@ public static partial class MsBuildExpression
             Expand(x.Groups["target"].Value, properties),
             Expand(x.Groups["candidate"].Value, properties)
         ).ToString());
+
+        condition = StringMethodRegex().Replace(condition, x => EvaluateStringMethod(
+            x.Groups["method"].Value,
+            properties.GetValueOrDefault(x.Groups["name"].Value, string.Empty),
+            x.Groups["value"].Value
+        ).ToString());
+
+        condition = ExistsRegex().Replace(condition, x => Expand(x.Groups["path"].Value, properties) is var path && path.Contains("$(", StringComparison.Ordinal)
+            ? x.Value
+            : fileExists(path).ToString()
+        );
 
         var tokens = new Queue<string>();
         var position = 0;
@@ -66,6 +90,13 @@ public static partial class MsBuildExpression
         NuGetFramework.Parse(target),
         NuGetFramework.Parse(candidate)
     );
+
+    private static bool EvaluateStringMethod(string method, string text, string value) => method.ToUpperInvariant() switch
+    {
+        "STARTSWITH" => text.StartsWith(value, StringComparison.Ordinal),
+        "ENDSWITH" => text.EndsWith(value, StringComparison.Ordinal),
+        _ => text.Contains(value, StringComparison.Ordinal),
+    };
 
     private static bool? ParseOr(Queue<string> tokens, IReadOnlyDictionary<string, string> properties)
     {

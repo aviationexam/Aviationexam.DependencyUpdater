@@ -20,6 +20,7 @@ public sealed class NugetContextFactoryTests
     [Fact]
     public void CreateContext_CentralVersions_UseTargetFrameworksOfTheirOwnProjects()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["legacy/Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
@@ -28,12 +29,17 @@ public sealed class NugetContextFactoryTests
             ["modern/Modern.csproj"] = Project("net10.0", """<PackageReference Include="A" />"""),
         };
 
-        Assert.Equal(["A 1.0.0: netstandard2.0", "A 2.0.0: net10.0"], GetDependencies(fileSystem));
+        // Act
+        var dependencies = GetDependencies(fileSystem);
+
+        // Assert
+        Assert.Equal(["A 1.0.0: netstandard2.0", "A 2.0.0: net10.0"], dependencies);
     }
 
     [Fact]
     public void CreateContext_ConditionOnProjectName_SeparatesDeclarations()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["Directory.Packages.props"] = CentralVersions(
@@ -46,30 +52,45 @@ public sealed class NugetContextFactoryTests
             ["Modern.csproj"] = Project("net8.0;net10.0", """<PackageReference Include="A" />"""),
         };
 
-        Assert.Equal(["A 10.0.0: net10.0;net8.0", "A 8.0.0: netstandard2.0"], GetDependencies(fileSystem));
+        // Act
+        var dependencies = GetDependencies(fileSystem);
+
+        // Assert
+        Assert.Equal(["A 10.0.0: net10.0;net8.0", "A 8.0.0: netstandard2.0"], dependencies);
     }
 
     [Fact]
-    public void CreateContext_UnreferencedCentralVersion_UsesConfiguredTargetFrameworks()
+    public void CreateContext_UnreferencedCentralVersion_AllowsEveryTargetFramework()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
-            ["Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
-            ["App.csproj"] = Project("net10.0", ""),
+            ["used/Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
+            ["used/App.csproj"] = Project("net10.0", """<PackageReference Include="A" />"""),
+            ["unused/Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="2.0.0" />"""),
         };
 
-        Assert.Equal(["A 1.0.0: net9.0"], GetDependencies(fileSystem));
+        // Act
+        var dependencies = GetDependencies(fileSystem);
+
+        // Assert
+        Assert.Equal(["A 2.0.0: any", "A 1.0.0: net10.0"], dependencies);
     }
 
     [Fact]
     public void CreateContext_VersionFromProperty_IsSkipped()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["App.csproj"] = Project("net10.0", """<PackageReference Include="A" Version="$(AVersion)" /><PackageReference Include="B" Version="1.0.0" />"""),
         };
 
-        Assert.Equal(["B 1.0.0: net10.0"], GetDependencies(fileSystem));
+        // Act
+        var dependencies = GetDependencies(fileSystem);
+
+        // Assert
+        Assert.Equal(["B 1.0.0: net10.0"], dependencies);
     }
 
     private static IEnumerable<string> GetDependencies(InMemoryFileSystem fileSystem)
@@ -86,7 +107,10 @@ public sealed class NugetContextFactoryTests
         );
 
         return factory
-            .CreateContext(new RepositoryConfig { RepositoryPath = InMemoryFileSystem.RepositoryPath, SubdirectoryPath = null, SourceBranchName = "main" }, [new NugetTargetFramework("net9.0")])
+            .CreateContext(
+                new RepositoryConfig { RepositoryPath = InMemoryFileSystem.RepositoryPath, SubdirectoryPath = null, SourceBranchName = "main" },
+                [new NugetTargetFramework("net9.0")]
+            )
             .Dependencies
             .Select(x => $"{x.NugetPackage.GetPackageName()} {x.NugetPackage.GetVersion()!.GetSerializedVersion()}: {string.Join(';', x.TargetFrameworks.Select(targetFramework => targetFramework.TargetFramework))}");
     }

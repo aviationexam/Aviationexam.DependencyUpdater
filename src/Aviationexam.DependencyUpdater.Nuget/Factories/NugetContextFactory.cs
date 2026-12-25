@@ -33,7 +33,8 @@ public sealed class NugetContextFactory(
             .SelectMany(x => nugetConfigParser.Parse(repositoryConfig.RepositoryPath, x))
             .ToList();
 
-        var csprojDependencies = nugetFinder.GetAllCsprojFiles(repositoryConfig)
+        var csprojFiles = nugetFinder.GetAllCsprojFiles(repositoryConfig).AsValueEnumerable().ToList();
+        var csprojDependencies = csprojFiles
             .AsValueEnumerable()
             .SelectMany(x => nugetCsprojParser.Parse(repositoryConfig.RepositoryPath, x))
             .ToList();
@@ -43,16 +44,8 @@ public sealed class NugetContextFactory(
             .SelectMany(x => dotnetToolsParser.Parse(repositoryConfig.RepositoryPath, x, defaultTargetFrameworks))
             .ToList();
 
-        var packagesTargetFrameworks = csprojDependencies
-            .AsValueEnumerable()
-            .GroupBy(x => x.NugetPackage.GetPackageName())
-            .ToDictionary(
-                x => x.Key,
-                IReadOnlyCollection<NugetTargetFramework> (x) => x.AsValueEnumerable().SelectMany(y => y.TargetFrameworks).Distinct().ToList()
-            );
-
         var projectEvaluator = new ProjectEvaluator(fileSystem, projectEvaluatorLogger, repositoryConfig.RepositoryPath);
-        var projects = nugetFinder.GetAllCsprojFiles(repositoryConfig)
+        var projects = csprojFiles
             .AsValueEnumerable()
             .SelectMany(x => projectEvaluator.Evaluate(x.RelativePath, defaultTargetFrameworks))
             .ToList();
@@ -60,7 +53,7 @@ public sealed class NugetContextFactory(
 
         var dependencies = nugetFinder.GetDirectoryPackagesPropsFiles(repositoryConfig)
             .AsValueEnumerable()
-            .SelectMany(x => nugetDirectoryPackagesPropsParser.Parse(repositoryConfig.RepositoryPath, x, packagesTargetFrameworks, [NugetTargetFramework.Any]))
+            .SelectMany(x => nugetDirectoryPackagesPropsParser.Parse(repositoryConfig.RepositoryPath, x, [NugetTargetFramework.Any]))
             .Concat(csprojDependencies.AsValueEnumerable().Where(x => x.NugetPackage is NugetPackageReference { VersionRange: not null }))
             .Select(x => x with { TargetFrameworks = declarationTargetFrameworks.GetValueOrDefault(PackageDeclaration.Create(x)) ?? x.TargetFrameworks })
             .Select(x => x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x)

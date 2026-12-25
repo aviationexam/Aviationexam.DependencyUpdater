@@ -28,12 +28,21 @@ public sealed class MsBuildExpressionTests
     [InlineData("$(Enabled)", true)]
     [InlineData("$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))", true)]
     [InlineData("!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))", true)]
-    [InlineData("Exists('file.props')", null)]
+    [InlineData("Exists('file.props')", true)]
+    [InlineData("!Exists('missing.props')", true)]
+    [InlineData("Exists('$([MSBuild]::Unsupported())')", null)]
+    [InlineData("$(TargetFramework.StartsWith('net8'))", true)]
+    [InlineData("$(TargetFramework.EndsWith('-windows'))", false)]
+    [InlineData("!$(MSBuildProjectName.Contains(`Tests`))", true)]
     [InlineData("'$([System.String]::Copy('x'))' == 'x'", null)]
     [InlineData("'$(TargetFramework)' ==", null)]
-    [InlineData("Exists('file.props') or '$(TargetFramework)' == 'net8.0'", null)]
+    [InlineData("HasTrailingSlash('file') or '$(TargetFramework)' == 'net8.0'", null)]
     public void EvaluateCondition_ReturnsExpectedResult(string? condition, bool? expected)
     {
-        Assert.Equal(expected, MsBuildExpression.EvaluateCondition(condition, Properties));
+        // Act
+        var result = MsBuildExpression.EvaluateCondition(condition, Properties, path => path is "file.props");
+
+        // Assert
+        Assert.Equal(expected, result);
     }
 }

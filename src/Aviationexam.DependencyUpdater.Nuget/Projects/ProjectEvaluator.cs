@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Projects;
@@ -21,7 +22,7 @@ namespace Aviationexam.DependencyUpdater.Nuget.Projects;
 /// </summary>
 public sealed partial class ProjectEvaluator(
     IFileSystem fileSystem,
-    ILogger logger,
+    ILogger<ProjectEvaluator> logger,
     string repositoryPath
 )
 {
@@ -30,9 +31,19 @@ public sealed partial class ProjectEvaluator(
     private readonly string _repositoryPath = Path.GetFullPath(repositoryPath);
     private readonly Dictionary<string, XDocument> _documents = [];
     private readonly Dictionary<XElement, PackageDeclaration> _declarations = [];
+    private readonly HashSet<string> _reportedExpressions = [];
 
-    [GeneratedRegex(@"^\$\(\[MSBuild\]::GetPathOfFileAbove\(\s*'?(?<name>[^',)]+)'?\s*(,[^)]*(\)[^)]*)?)?\)\)$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    [GeneratedRegex(
+        @"\$\(\[MSBuild\]::GetPathOfFileAbove\(\s*'?(?<name>[^',()]+?)'?\s*(,\s*'?(?<directory>(\$\(\w+\)|[^'(),])*)'?\s*)?\)\)",
+        RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100
+    )]
     private static partial Regex GetPathOfFileAboveRegex();
+
+    [GeneratedRegex(
+        @"\$\(\[MSBuild\]::GetDirectoryNameOfFileAbove\(\s*'?(?<directory>(\$\(\w+\)|[^'(),])*)'?\s*,\s*'?(?<name>[^',()]+?)'?\s*\)\)",
+        RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100
+    )]
+    private static partial Regex GetDirectoryNameOfFileAboveRegex();
 
     public IReadOnlyCollection<EvaluatedProject> Evaluate(
         string projectPath,
@@ -56,20 +67,22 @@ public sealed partial class ProjectEvaluator(
 
     private EvaluatedProject EvaluateTargetFramework(ProjectContext context)
     {
-        var (properties, itemElements) = EvaluateElements(context.ProjectPath, context.TargetFramework);
+        var (properties, items) = EvaluateElements(context.ProjectPath, context.TargetFramework);
 
         var references = new Dictionary<string, PackageItem>(StringComparer.OrdinalIgnoreCase);
         var centralVersions = new Dictionary<string, PackageItem>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var element in itemElements)
+        foreach (var item in items)
         {
-            switch (element.Name.LocalName)
+            SetCurrentFile(properties, item.FilePath);
+
+            switch (item.Element.Name.LocalName)
             {
                 case "PackageReference" or "GlobalPackageReference":
-                    ApplyPackageItem(references, element, properties);
+                    ApplyPackageItem(references, item, properties);
                     break;
                 case "PackageVersion":
-                    ApplyPackageItem(centralVersions, element, properties);
+                    ApplyPackageItem(centralVersions, item, properties);
                     break;
             }
         }
@@ -106,53 +119,49 @@ public sealed partial class ProjectEvaluator(
 
     private void ApplyPackageItem(
         Dictionary<string, PackageItem> items,
-        XElement element,
+        EvaluatedItem item,
         IReadOnlyDictionary<string, string> properties
     )
     {
-        if (element.Attribute("Remove")?.Value is { } removedName)
+        var versionOverride = ParseVersion(GetMetadata(item, "VersionOverride", properties), item.FilePath);
+        var version = versionOverride ?? ParseVersion(GetMetadata(item, "Version", properties), item.FilePath);
+
+        foreach (var includedName in GetItemNames(item, "Include", properties))
+        {
+            // NuGet uses the first item when a package is included twice
+            items.TryAdd(includedName, new PackageItem(
+                version,
+                versionOverride is null && item.Element.Attribute("Version") is not null ? _declarations[item.Element] : null
+            ));
+        }
+
+        foreach (var updatedName in GetItemNames(item, "Update", properties))
+        {
+            if (version is not null && items.ContainsKey(updatedName))
+            {
+                items[updatedName] = new PackageItem(version, Declaration: null);
+            }
+        }
+
+        foreach (var removedName in GetItemNames(item, "Remove", properties))
         {
             items.Remove(removedName);
-            return;
-        }
-
-        var versionOverride = ParseVersion(GetMetadata(element, "VersionOverride"), properties);
-        var version = versionOverride ?? ParseVersion(GetMetadata(element, "Version"), properties);
-
-        if (element.Attribute("Include")?.Value is { Length: > 0 } includedName)
-        {
-            items[includedName] = new PackageItem(
-                version,
-                versionOverride is null && element.Attribute("Version") is not null ? _declarations[element] : null
-            );
-        }
-        else if (
-            element.Attribute("Update")?.Value is { } updatedName
-            && version is not null
-            && items.ContainsKey(updatedName)
-        )
-        {
-            items[updatedName] = new PackageItem(version, Declaration: null);
         }
     }
 
-    private PackageVersion? ParseVersion(string? value, IReadOnlyDictionary<string, string> properties)
+    private PackageVersion? ParseVersion(string? value, string filePath)
     {
-        if (value is null)
+        if (string.IsNullOrEmpty(value))
         {
             return null;
         }
 
-        var expandedValue = MsBuildExpression.Expand(value, properties);
-        if (VersionRange.TryParse(expandedValue, out var versionRange))
+        if (VersionRange.TryParse(value, out var versionRange))
         {
             return versionRange.MinVersion?.MapToPackageVersion();
         }
 
-        if (logger.IsEnabled(LogLevel.Warning))
-        {
-            logger.LogWarning("Unable to parse package version '{Version}'", value);
-        }
+        ReportUnsupported(value, filePath);
 
         return null;
     }
@@ -160,8 +169,27 @@ public sealed partial class ProjectEvaluator(
     private static bool IsSupportedItem(XElement element) =>
         element.Name.LocalName is "PackageReference" or "GlobalPackageReference" or "PackageVersion";
 
-    private static string? GetMetadata(XElement element, string name) => element.Attribute(name)?.Value
-                                                                         ?? element.Elements().FirstOrDefault(x => x.Name.LocalName == name)?.Value;
+    private static IReadOnlyCollection<string> GetItemNames(
+        EvaluatedItem item,
+        string attributeName,
+        IReadOnlyDictionary<string, string> properties
+    ) =>
+    [
+        .. MsBuildExpression.Expand(item.Element.Attribute(attributeName)?.Value ?? string.Empty, properties)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+    ];
+
+    /// <summary>
+    /// Gets the metadata from the attribute or from the last child element that applies.
+    /// </summary>
+    private string? GetMetadata(EvaluatedItem item, string name, IReadOnlyDictionary<string, string> properties)
+    {
+        var value = item.Element.Elements()
+            .LastOrDefault(x => x.Name.LocalName == name && EvaluateCondition(x, item.FilePath, properties) is true)
+            ?.Value ?? item.Element.Attribute(name)?.Value;
+
+        return value is null ? null : MsBuildExpression.Expand(value, properties).Trim();
+    }
 
     private static bool IsTrue(IReadOnlyDictionary<string, string> properties, string name) =>
         string.Equals(properties.GetValueOrDefault(name), "true", StringComparison.OrdinalIgnoreCase);
@@ -191,7 +219,7 @@ public sealed partial class ProjectEvaluator(
     /// <summary>
     /// Evaluates all properties first and items second, because an item condition sees the final property values.
     /// </summary>
-    private (IReadOnlyDictionary<string, string> Properties, IReadOnlyCollection<XElement> Items) EvaluateElements(
+    private (Dictionary<string, string> Properties, IReadOnlyCollection<EvaluatedItem> Items) EvaluateElements(
         string projectPath,
         string? targetFramework
     )
@@ -200,6 +228,8 @@ public sealed partial class ProjectEvaluator(
         {
             ["MSBuildProjectName"] = Path.GetFileNameWithoutExtension(projectPath),
             ["MSBuildProjectDirectory"] = Path.GetDirectoryName(GetFullPath(projectPath))!,
+            ["Configuration"] = "Debug",
+            ["Platform"] = "AnyCPU",
         };
 
         if (targetFramework is not null)
@@ -207,36 +237,32 @@ public sealed partial class ProjectEvaluator(
             properties[TargetFrameworkProperty] = targetFramework;
         }
 
+        var projectDirectory = Path.GetDirectoryName(projectPath) ?? string.Empty;
         var itemGroups = new List<(XElement ItemGroup, string FilePath)>();
         var visitedFiles = new HashSet<string>();
 
-        foreach (
-            var filePath in new[]
-            {
-                FindFileAbove(projectPath, "Directory.Build.props"),
-                FindFileAbove(projectPath, "Directory.Packages.props"),
-                projectPath,
-                FindFileAbove(projectPath, "Directory.Build.targets"),
-            }
-        )
+        EvaluateFile(FindFileAbove(projectDirectory, "Directory.Build.props"));
+        EvaluateFile(FindDirectoryPackagesProps());
+        EvaluateFile(projectPath);
+        EvaluateFile(FindFileAbove(projectDirectory, "Directory.Build.targets"));
+
+        return (properties, [.. itemGroups.SelectMany(x => GetItems(x.ItemGroup, x.FilePath))]);
+
+        string? FindDirectoryPackagesProps()
         {
-            if (filePath is not null)
+            if (string.Equals(properties.GetValueOrDefault("ImportDirectoryPackagesProps"), "false", StringComparison.OrdinalIgnoreCase))
             {
-                EvaluateFile(filePath);
+                return null;
             }
+
+            return properties.GetValueOrDefault("DirectoryPackagesPropsPath") is { Length: > 0 } configuredPath
+                ? GetRepositoryPath(configuredPath, projectDirectory)
+                : FindFileAbove(projectDirectory, "Directory.Packages.props");
         }
 
-        var items = itemGroups
-            .Select(x => (x.ItemGroup, x.FilePath, Elements: x.ItemGroup.Elements().Where(IsSupportedItem).ToList()))
-            .Where(x => x.Elements.Count > 0 && AppliesToItems(x.ItemGroup, x.FilePath))
-            .SelectMany(x => x.Elements.Where(element => AppliesToItems(element, x.FilePath)))
-            .ToList();
-
-        return (properties, items);
-
-        void EvaluateFile(string filePath)
+        void EvaluateFile(string? filePath)
         {
-            if (visitedFiles.Add(filePath) && LoadDocument(filePath)?.Root is { } root)
+            if (filePath is not null && visitedFiles.Add(filePath) && LoadDocument(filePath)?.Root is { } root)
             {
                 EvaluateContainer(root, filePath);
             }
@@ -246,16 +272,16 @@ public sealed partial class ProjectEvaluator(
         {
             foreach (var element in container.Elements())
             {
-                properties["MSBuildThisFileDirectory"] = $"{Path.GetDirectoryName(GetFullPath(filePath))}{Path.DirectorySeparatorChar}";
+                SetCurrentFile(properties, filePath);
 
                 switch (element.Name.LocalName)
                 {
-                    case "PropertyGroup" when AppliesToProperties(element):
-                        foreach (var property in element.Elements().Where(AppliesToProperties))
+                    case "PropertyGroup" when AppliesToProperties(element, filePath):
+                        foreach (var property in element.Elements().Where(x => AppliesToProperties(x, filePath)))
                         {
                             if (targetFramework is null || !string.Equals(property.Name.LocalName, TargetFrameworkProperty, StringComparison.OrdinalIgnoreCase))
                             {
-                                properties[property.Name.LocalName] = MsBuildExpression.Expand(property.Value.Trim(), properties);
+                                properties[property.Name.LocalName] = Expand(property.Value.Trim(), filePath, properties);
                             }
                         }
 
@@ -263,18 +289,14 @@ public sealed partial class ProjectEvaluator(
                     case "ItemGroup":
                         itemGroups.Add((element, filePath));
                         break;
-                    case "ImportGroup" when AppliesToProperties(element):
+                    case "ImportGroup" when AppliesToProperties(element, filePath):
                         EvaluateContainer(element, filePath);
                         break;
-                    case "Import" when element.Attribute("Sdk") is null && AppliesToProperties(element):
-                        if (ResolveImport(element, filePath) is { } importedFile)
-                        {
-                            EvaluateFile(importedFile);
-                        }
-
+                    case "Import" when element.Attribute("Sdk") is null && AppliesToProperties(element, filePath):
+                        EvaluateFile(ResolveImport(element, filePath));
                         break;
                     case "Choose":
-                        var branch = element.Elements().FirstOrDefault(x => x.Name.LocalName is "Otherwise" || AppliesToProperties(x));
+                        var branch = element.Elements().FirstOrDefault(x => x.Name.LocalName is "Otherwise" || AppliesToProperties(x, filePath));
                         if (branch is not null)
                         {
                             EvaluateContainer(branch, filePath);
@@ -285,61 +307,128 @@ public sealed partial class ProjectEvaluator(
             }
         }
 
-        bool AppliesToProperties(XElement element) => MsBuildExpression.EvaluateCondition(element.GetCondition(), properties) is true;
+        bool AppliesToProperties(XElement element, string filePath) => EvaluateCondition(element, filePath, properties) is true;
 
-        // Keep the items of an unsupported condition: an extra package blocks an update, a missing one lets a wrong update through
-        bool AppliesToItems(XElement element, string filePath)
+        // An unsupported condition keeps the package: an extra package blocks an update, a missing one lets a wrong update through
+        IEnumerable<EvaluatedItem> GetItems(XElement itemGroup, string filePath)
         {
-            var condition = element.GetCondition();
-            var result = MsBuildExpression.EvaluateCondition(condition, properties);
+            SetCurrentFile(properties, filePath);
 
-            if (result is null && logger.IsEnabled(LogLevel.Warning))
+            var elements = itemGroup.Elements().Where(IsSupportedItem).ToList();
+            if (elements.Count == 0 || EvaluateCondition(itemGroup, filePath, properties) is false)
             {
-                logger.LogWarning("Unsupported condition '{Condition}' in {FilePath} is treated as true", condition, filePath);
+                return [];
             }
 
-            return result ?? true;
+            var isGroupCertain = EvaluateCondition(itemGroup, filePath, properties) is true;
+
+            return
+            [
+                .. elements
+                    .Select(x => (Element: x, Applies: EvaluateCondition(x, filePath, properties)))
+                    .Where(x => x.Applies is true && isGroupCertain || x.Applies is not false && x.Element.Attribute("Include") is not null)
+                    .Select(x => new EvaluatedItem(x.Element, filePath)),
+            ];
         }
 
         string? ResolveImport(XElement import, string filePath)
         {
-            var project = import.Attribute("Project")?.Value.Trim() ?? string.Empty;
+            var project = import.Attribute("Project")?.Value ?? string.Empty;
+            var importedPath = GetRepositoryPath(Expand(project, filePath, properties), Path.GetDirectoryName(filePath)!);
 
-            if (GetPathOfFileAboveRegex().Match(project) is { Success: true } match)
+            if (importedPath is null || !fileSystem.Exists(GetFullPath(importedPath)))
             {
-                return Path.GetDirectoryName(filePath) is { Length: > 0 } directory
-                    ? FindFileAbove(directory, match.Groups["name"].Value)
-                    : null;
-            }
-
-            project = MsBuildExpression.Expand(project, properties).Replace('\\', Path.DirectorySeparatorChar);
-            if (project.Length == 0 || project.Contains("$(", StringComparison.Ordinal))
-            {
+                ReportUnsupported(project, filePath);
                 return null;
             }
 
-            var importedPath = Path.GetRelativePath(
-                _repositoryPath,
-                Path.GetFullPath(project, Path.GetDirectoryName(GetFullPath(filePath))!)
-            );
+            return importedPath;
+        }
+    }
 
-            return fileSystem.Exists(GetFullPath(importedPath)) ? importedPath : null;
+    private void SetCurrentFile(Dictionary<string, string> properties, string filePath) =>
+        properties["MSBuildThisFileDirectory"] = $"{Path.GetDirectoryName(GetFullPath(filePath))}{Path.DirectorySeparatorChar}";
+
+    private bool? EvaluateCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties)
+    {
+        if (element.GetCondition() is not { } condition)
+        {
+            return true;
+        }
+
+        var result = MsBuildExpression.EvaluateCondition(
+            ExpandFileSearches(condition, filePath, properties),
+            properties,
+            path => GetRepositoryPath(path, Path.GetDirectoryName(filePath)!) is { } repositoryPath && fileSystem.Exists(GetFullPath(repositoryPath))
+        );
+
+        if (result is null)
+        {
+            ReportUnsupported(condition, filePath);
+        }
+
+        return result;
+    }
+
+    private string Expand(
+        string value, string filePath, IReadOnlyDictionary<string, string> properties
+    ) => MsBuildExpression.Expand(ExpandFileSearches(value, filePath, properties), properties);
+
+    private string ExpandFileSearches(string value, string filePath, IReadOnlyDictionary<string, string> properties)
+    {
+        value = GetPathOfFileAboveRegex().Replace(value, x => FindFile(x) is { } path ? GetFullPath(path) : string.Empty);
+
+        return GetDirectoryNameOfFileAboveRegex().Replace(value, x => FindFile(x) is { } path ? Path.GetDirectoryName(GetFullPath(path))! : string.Empty);
+
+        string? FindFile(Match match)
+        {
+            var currentDirectory = Path.GetDirectoryName(filePath)!;
+            var startDirectory = match.Groups["directory"] is { Success: true, Length: > 0 } directory
+                ? GetRepositoryPath(MsBuildExpression.Expand(directory.Value, properties), currentDirectory)
+                : currentDirectory;
+
+            return startDirectory is null ? null : FindFileAbove(startDirectory, MsBuildExpression.Expand(match.Groups["name"].Value, properties));
+        }
+    }
+
+    private void ReportUnsupported(string expression, string filePath)
+    {
+        if (_reportedExpressions.Add(expression) && logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning("'{Expression}' in {FilePath} cannot be evaluated", expression, filePath);
         }
     }
 
     private string GetFullPath(string relativePath) => Path.GetFullPath(relativePath, _repositoryPath);
 
-    /// <summary>
-    /// Finds the nearest file with the given name, from the directory of the given path up to the repository root.
-    /// </summary>
-    private string? FindFileAbove(string relativePath, string fileName)
+    /// <returns>The path relative to the repository, or null for a path outside of it.</returns>
+    private string? GetRepositoryPath(string path, string baseDirectory)
     {
-        var directory = relativePath;
-
-        while (!string.IsNullOrEmpty(directory))
+        path = path.Trim().Replace('\\', Path.DirectorySeparatorChar);
+        if (path.Length == 0 || path.Contains("$(", StringComparison.Ordinal))
         {
-            directory = Path.GetDirectoryName(directory);
-            var filePath = Path.Join(directory, fileName);
+            return null;
+        }
+
+        var relativePath = Path.GetRelativePath(_repositoryPath, Path.GetFullPath(path, GetFullPath(baseDirectory)));
+
+        return relativePath switch
+        {
+            "." => string.Empty,
+            ".." => null,
+            _ when Path.IsPathRooted(relativePath) || relativePath.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) => null,
+            _ => relativePath,
+        };
+    }
+
+    /// <summary>
+    /// Finds the nearest file with the given name, from the given directory up to the repository root.
+    /// </summary>
+    private string? FindFileAbove(string directory, string fileName)
+    {
+        for (var current = directory; current is not null; current = Path.GetDirectoryName(current))
+        {
+            var filePath = Path.Join(current, fileName);
 
             if (fileSystem.Exists(GetFullPath(filePath)))
             {
@@ -364,7 +453,20 @@ public sealed partial class ProjectEvaluator(
         }
 
         using var stream = fileSystem.FileOpen(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        document = XDocument.Load(stream);
+        try
+        {
+            document = XDocument.Load(stream);
+        }
+        catch (XmlException exception)
+        {
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(exception, "Unable to read {FilePath}", filePath);
+            }
+
+            document = new XDocument();
+        }
+
         _documents[filePath] = document;
 
         foreach (var elementName in new[] { "PackageReference", "GlobalPackageReference", "PackageVersion" })
@@ -377,6 +479,11 @@ public sealed partial class ProjectEvaluator(
 
         return document;
     }
+
+    private sealed record EvaluatedItem(
+        XElement Element,
+        string FilePath
+    );
 
     private sealed record PackageItem(
         PackageVersion? Version,

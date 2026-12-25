@@ -15,6 +15,7 @@ public sealed class ProjectEvaluatorTests
     [Fact]
     public void Evaluate_TargetFrameworkFromDirectoryBuildProps_IsInherited()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["Directory.Build.props"] = "<Project><PropertyGroup><LibraryFramework>netstandard2.0</LibraryFramework></PropertyGroup></Project>",
@@ -27,23 +28,33 @@ public sealed class ProjectEvaluatorTests
             [ProjectPath] = """<Project><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></Project>""",
         };
 
-        Assert.Equal(["netstandard2.0: A 1.0.0", "net10.0: A 1.0.0"], Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["netstandard2.0: A 1.0.0", "net10.0: A 1.0.0"], packages);
     }
 
     [Fact]
     public void Evaluate_WithoutTargetFramework_UsesConfiguredTargetFrameworks()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             [ProjectPath] = """<Project><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></Project>""",
         };
 
-        Assert.Equal(["net9.0: A 1.0.0"], Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net9.0: A 1.0.0"], packages);
     }
 
     [Fact]
     public void Evaluate_CentralVersions_ComeFromNearestFile()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
@@ -51,12 +62,17 @@ public sealed class ProjectEvaluatorTests
             [ProjectPath] = Project("net10.0", """<PackageReference Include="A" />"""),
         };
 
-        Assert.Equal(["net10.0: A 2.0.0"], Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net10.0: A 2.0.0"], packages);
     }
 
     [Fact]
     public void Evaluate_ConditionalCentralVersions_SelectsOneForEachTargetFramework()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["Directory.Packages.props"] = CentralVersions(
@@ -68,12 +84,17 @@ public sealed class ProjectEvaluatorTests
             [ProjectPath] = Project("net8.0;net9.0;net10.0", """<PackageReference Include="A" />"""),
         };
 
-        Assert.Equal(["net8.0: A 8.0.0", "net9.0: A 10.0.0", "net10.0: A 10.0.0"], Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net8.0: A 8.0.0", "net9.0: A 10.0.0", "net10.0: A 10.0.0"], packages);
     }
 
     [Fact]
     public void Evaluate_UpdatedCentralVersion_IsNotEditable()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["Directory.Packages.props"] = CentralVersions(
@@ -85,19 +106,28 @@ public sealed class ProjectEvaluatorTests
             [ProjectPath] = Project("net8.0;net10.0", """<PackageReference Include="A" />"""),
         };
 
-        Assert.Equal(["net8.0: A 8.0.0 (fixed)", "net10.0: A 10.0.0"], Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net8.0: A 8.0.0 (fixed)", "net10.0: A 10.0.0"], packages);
     }
 
     [Fact]
     public void Evaluate_VersionOverride_ReplacesCentralVersion()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
             [ProjectPath] = Project("net10.0", """<PackageReference Include="A" VersionOverride="2.0.0" />"""),
         };
 
-        Assert.Equal(["net10.0: A 2.0.0 (fixed)"], Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net10.0: A 2.0.0 (fixed)"], packages);
     }
 
     [Theory]
@@ -105,6 +135,7 @@ public sealed class ProjectEvaluatorTests
     [InlineData("false", new[] { "net10.0: A 1.0.0" })]
     public void Evaluate_UnreferencedCentralVersion_AppliesOnlyWithTransitivePinning(string transitivePinning, string[] expected)
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["Directory.Build.props"] = $"<Project><PropertyGroup><CentralPackageTransitivePinningEnabled>{transitivePinning}</CentralPackageTransitivePinningEnabled></PropertyGroup></Project>",
@@ -117,12 +148,17 @@ public sealed class ProjectEvaluatorTests
             [ProjectPath] = Project("net10.0", """<PackageReference Include="A" />"""),
         };
 
-        Assert.Equal(expected, Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(expected, packages);
     }
 
     [Fact]
     public void Evaluate_ImportedFile_AddsItsPackages()
     {
+        // Arrange
         var fileSystem = new InMemoryFileSystem
         {
             ["src/Shared.targets"] = """<Project><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></Project>""",
@@ -134,7 +170,169 @@ public sealed class ProjectEvaluatorTests
                 """,
         };
 
-        Assert.Equal(["net10.0: A 1.0.0"], Evaluate(fileSystem));
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net10.0: A 1.0.0"], packages);
+    }
+
+    [Theory]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" />""", new string[0])]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="B" Version="2.0.0" /><PackageReference Remove="A;B" />""", new string[0])]
+    [InlineData("""<PackageReference Include="$(PackageName)" Version="1.0.0" />""", new[] { "net10.0: Named 1.0.0" })]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="A" Version="2.0.0" />""", new[] { "net10.0: A 1.0.0" })]
+    [InlineData("""<GlobalPackageReference Include="A" Version="1.0.0" />""", new[] { "net10.0: A 1.0.0" })]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" Condition="Unsupported('x')" />""", new[] { "net10.0: A 1.0.0" })]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" Condition="Unsupported('x')" />""", new[] { "net10.0: A 1.0.0" })]
+    [InlineData("""<PackageReference Include="A"><Version>1.0.0</Version><Version Condition="'$(TargetFramework)' == 'net8.0'">2.0.0</Version></PackageReference>""", new[] { "net10.0: A 1.0.0 (fixed)" })]
+    public void Evaluate_PackageItems_AreAppliedLikeInMsBuild(string items, string[] expected)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = "<Project><PropertyGroup><PackageName>Named</PackageName></PropertyGroup></Project>",
+            [ProjectPath] = Project("net10.0", items),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(expected, packages);
+    }
+
+    [Theory]
+    [InlineData("<TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>", "net452")]
+    [InlineData("""<TargetFramework>net8.0</TargetFramework><TargetFramework Condition="'$(Configuration)' == 'Release'">net10.0</TargetFramework>""", "net8.0")]
+    public void Evaluate_TargetFrameworkProperties_AreApplied(string properties, string expectedTargetFramework)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = $"""<Project><PropertyGroup>{properties}</PropertyGroup><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></Project>""",
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal([$"{expectedTargetFramework}: A 1.0.0"], packages);
+    }
+
+    [Theory]
+    [InlineData("""<Import Project="..\Directory.Build.props" Condition="Exists('..\Directory.Build.props')" />""", "net8.0")]
+    [InlineData("""<Import Project="..\Missing.props" Condition="Exists('..\Missing.props')" />""", "net9.0")]
+    [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props', '$(MSBuildThisFileDirectory)'))" />""", "net10.0")]
+    [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props'))" />""", "net10.0")]
+    [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props', '$(MSBuildThisFileDirectory)..'))" />""", "net7.0")]
+    [InlineData("""<Import Project="$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)..', 'Shared.props'))\Shared.props" />""", "net7.0")]
+    [InlineData("""<Import Project="..\..\outside\Outside.props" />""", "net9.0")]
+    public void Evaluate_Import_LoadsExpectedFile(string import, string expectedTargetFramework)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = "<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>",
+            ["Shared.props"] = "<Project><PropertyGroup><TargetFramework>net7.0</TargetFramework></PropertyGroup></Project>",
+            ["../outside/Outside.props"] = "<Project><PropertyGroup><TargetFramework>net6.0</TargetFramework></PropertyGroup></Project>",
+            ["src/Shared.props"] = "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+            ["src/Directory.Build.props"] = $"<Project>{import}</Project>",
+            [ProjectPath] = """<Project><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></Project>""",
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal([$"{expectedTargetFramework}: A 1.0.0"], packages);
+    }
+
+    [Fact]
+    public void Evaluate_ItemCondition_UsesDirectoryOfItsOwnFile()
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = """
+                <Project>
+                  <PropertyGroup><RootDirectory>$(MSBuildThisFileDirectory)</RootDirectory></PropertyGroup>
+                  <ItemGroup Condition="'$(MSBuildThisFileDirectory)' == '$(RootDirectory)'"><PackageReference Include="A" Version="1.0.0" /></ItemGroup>
+                </Project>
+                """,
+            [ProjectPath] = Project("net10.0", ""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net10.0: A 1.0.0"], packages);
+    }
+
+    [Theory]
+    [InlineData("net8.0", "A")]
+    [InlineData("net10.0", "B")]
+    public void Evaluate_Choose_UsesFirstMatchingBranch(string targetFramework, string expectedPackage)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.targets"] = """
+                <Project>
+                  <Choose>
+                    <When Condition="$(TargetFramework.StartsWith('net8'))"><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></When>
+                    <Otherwise><ItemGroup><PackageReference Include="B" Version="1.0.0" /></ItemGroup></Otherwise>
+                  </Choose>
+                </Project>
+                """,
+            [ProjectPath] = Project(targetFramework, ""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal([$"{targetFramework}: {expectedPackage} 1.0.0"], packages);
+    }
+
+    [Theory]
+    [InlineData("<DirectoryPackagesPropsPath>$(MSBuildThisFileDirectory)eng/Versions.props</DirectoryPackagesPropsPath>", new[] { "net10.0: A 2.0.0" })]
+    [InlineData("<ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>", new string[0])]
+    [InlineData("", new[] { "net10.0: A 1.0.0" })]
+    public void Evaluate_DirectoryBuildProps_SelectsCentralVersionsFile(string properties, string[] expected)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = $"<Project><PropertyGroup>{properties}</PropertyGroup></Project>",
+            ["Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
+            ["eng/Versions.props"] = CentralVersions("""<PackageVersion Include="A" Version="2.0.0" />"""),
+            [ProjectPath] = Project("net10.0", """<PackageReference Include="A" />"""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(expected, packages);
+    }
+
+    [Fact]
+    public void Evaluate_CentralVersionsAreDisabled_AreNotUsed()
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = """<Project><ItemGroup><PackageVersion Include="A" Version="1.0.0" /></ItemGroup></Project>""",
+            [ProjectPath] = Project("net10.0", """<PackageReference Include="A" />"""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Empty(packages);
     }
 
     internal static string Project(string targetFrameworks, string items) =>
@@ -144,7 +342,7 @@ public sealed class ProjectEvaluatorTests
         $"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
 
     private static IEnumerable<string> Evaluate(InMemoryFileSystem fileSystem) => new ProjectEvaluator(
-            fileSystem, NullLogger.Instance, InMemoryFileSystem.RepositoryPath
+            fileSystem, NullLogger<ProjectEvaluator>.Instance, InMemoryFileSystem.RepositoryPath
         )
         .Evaluate(ProjectPath, [new NugetTargetFramework("net9.0")])
         .SelectMany(x => x.Packages.Values.Select(package =>
