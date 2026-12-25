@@ -239,7 +239,7 @@ public sealed partial class ProjectEvaluator(
         }
 
         var projectDirectory = Path.GetDirectoryName(projectPath) ?? string.Empty;
-        var itemGroups = new List<(XElement ItemGroup, string FilePath)>();
+        var itemGroups = new List<(XElement ItemGroup, string FilePath, bool IsCertain)>();
         var visitedFiles = new HashSet<string>();
 
         EvaluateFile(FindFileAbove(projectDirectory, "Directory.Build.props"));
@@ -248,7 +248,7 @@ public sealed partial class ProjectEvaluator(
         SetFrameworkProperties();
         EvaluateFile(FindFileAbove(projectDirectory, "Directory.Build.targets"));
 
-        return (properties, [.. itemGroups.SelectMany(x => GetItems(x.ItemGroup, x.FilePath))]);
+        return (properties, [.. itemGroups.SelectMany(x => GetItems(x.ItemGroup, x.FilePath, x.IsCertain))]);
 
         // The SDK sets them after the project file and before Directory.Build.targets
         void SetFrameworkProperties()
@@ -272,15 +272,16 @@ public sealed partial class ProjectEvaluator(
                 : FindFileAbove(projectDirectory, "Directory.Packages.props");
         }
 
-        void EvaluateFile(string? filePath)
+        void EvaluateFile(string? filePath, bool isCertain = true)
         {
             if (filePath is not null && visitedFiles.Add(filePath) && LoadDocument(filePath)?.Root is { } root)
             {
-                EvaluateContainer(root, filePath);
+                EvaluateContainer(root, filePath, isCertain);
             }
         }
 
-        void EvaluateContainer(XElement container, string filePath)
+        // A part of the project under an unsupported condition is read, because it can contain packages of the project
+        void EvaluateContainer(XElement container, string filePath, bool isCertain)
         {
             foreach (var element in container.Elements())
             {
@@ -293,31 +294,43 @@ public sealed partial class ProjectEvaluator(
                         {
                             if (targetFramework is null || !string.Equals(property.Name.LocalName, TargetFrameworkProperty, StringComparison.OrdinalIgnoreCase))
                             {
-                                properties[property.Name.LocalName] = Expand(property.Value.Trim(), filePath, properties);
+                                var value = Expand(property.Value.Trim(), filePath, properties);
+                                if (isCertain)
+                                {
+                                    properties[property.Name.LocalName] = value;
+                                }
+                                else
+                                {
+                                    properties.TryAdd(property.Name.LocalName, value);
+                                }
                             }
                         }
 
                         break;
                     case "ItemGroup":
-                        itemGroups.Add((element, filePath));
+                        itemGroups.Add((element, filePath, isCertain));
                         break;
-                    case "ImportGroup" when MayApply(element, filePath):
-                        EvaluateContainer(element, filePath);
+                    case "ImportGroup" when EvaluateItemCondition(element, filePath, properties) is var applies and not false:
+                        EvaluateContainer(element, filePath, isCertain && applies is true);
                         break;
-                    case "Import" when element.Attribute("Sdk") is null && MayApply(element, filePath):
-                        EvaluateFile(ResolveImport(element, filePath));
+                    case "Import" when element.Attribute("Sdk") is null && EvaluateItemCondition(element, filePath, properties) is var applies and not false:
+                        EvaluateFile(ResolveImport(element, filePath), isCertain && applies is true);
                         break;
                     case "Choose":
+                        var isBranchCertain = isCertain;
                         foreach (var branch in element.Elements())
                         {
-                            var applies = EvaluateCondition(branch, filePath, properties);
-                            if (applies is not false)
+                            var branchApplies = EvaluateItemCondition(branch, filePath, properties);
+                            if (branchApplies is false)
                             {
-                                EvaluateContainer(branch, filePath);
+                                continue;
                             }
 
+                            isBranchCertain = isBranchCertain && branchApplies is true;
+                            EvaluateContainer(branch, filePath, isBranchCertain);
+
                             // After an unsupported condition, the next branch can be the right one
-                            if (applies is true)
+                            if (branchApplies is true)
                             {
                                 break;
                             }
@@ -330,26 +343,24 @@ public sealed partial class ProjectEvaluator(
 
         bool AppliesToProperties(XElement element, string filePath) => EvaluateCondition(element, filePath, properties) is true;
 
-        // A file imported under an unsupported condition is read, because it can contain packages of the project
-        bool MayApply(XElement element, string filePath) => EvaluateCondition(element, filePath, properties) is not false;
-
         // An unsupported condition keeps the package: an extra package blocks an update, a missing one lets a wrong update through
-        IEnumerable<EvaluatedItem> GetItems(XElement itemGroup, string filePath)
+        IEnumerable<EvaluatedItem> GetItems(XElement itemGroup, string filePath, bool isCertain)
         {
             SetCurrentFile(properties, filePath);
 
             var elements = itemGroup.Elements().Where(IsSupportedItem).ToList();
-            if (elements.Count == 0 || EvaluateCondition(itemGroup, filePath, properties) is false)
+            var groupApplies = elements.Count == 0 ? false : EvaluateItemCondition(itemGroup, filePath, properties);
+            if (groupApplies is false)
             {
                 return [];
             }
 
-            var isGroupCertain = EvaluateCondition(itemGroup, filePath, properties) is true;
+            var isGroupCertain = isCertain && groupApplies is true;
 
             return
             [
                 .. elements
-                    .Select(x => (Element: x, Applies: EvaluateCondition(x, filePath, properties)))
+                    .Select(x => (Element: x, Applies: EvaluateItemCondition(x, filePath, properties)))
                     .Where(x => x.Applies is true && isGroupCertain || x.Applies is not false && x.Element.Attribute("Include") is not null)
                     .Select(x => new EvaluatedItem(x.Element, filePath)),
             ];
@@ -374,6 +385,27 @@ public sealed partial class ProjectEvaluator(
     {
         properties["MSBuildThisFile"] = Path.GetFileName(filePath);
         properties["MSBuildThisFileDirectory"] = $"{Path.GetDirectoryName(GetFullPath(filePath))}{Path.DirectorySeparatorChar}";
+    }
+
+    /// <summary>
+    /// Evaluates a condition that decides about packages. A package used only in one configuration is still a package of the project.
+    /// </summary>
+    /// <returns>Null when the condition is unsupported, or when its result depends on the configuration.</returns>
+    private bool? EvaluateItemCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties)
+    {
+        var result = EvaluateCondition(element, filePath, properties);
+
+        if (element.GetCondition()?.Contains("$(Configuration)", StringComparison.OrdinalIgnoreCase) is not true)
+        {
+            return result;
+        }
+
+        var releaseProperties = new Dictionary<string, string>(properties, StringComparer.OrdinalIgnoreCase)
+        {
+            ["Configuration"] = "Release",
+        };
+
+        return EvaluateCondition(element, filePath, releaseProperties) == result ? result : null;
     }
 
     private bool? EvaluateCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties)

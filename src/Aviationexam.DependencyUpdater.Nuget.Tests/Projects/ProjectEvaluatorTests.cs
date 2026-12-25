@@ -360,6 +360,46 @@ public sealed class ProjectEvaluatorTests
         Assert.Equal(["net472: A 1.0.0", "net472: C 1.0.0", "net10.0: B 1.0.0"], packages);
     }
 
+    [Theory]
+    [InlineData("HasTrailingSlash('shared')", new[] { "net10.0: A 1.0.0", "net10.0: B 1.0.0" })]
+    [InlineData("'$(Configuration)' == 'Release'", new[] { "net10.0: A 1.0.0", "net10.0: B 1.0.0" })]
+    [InlineData("'$(Configuration)' == 'Other'", new[] { "net10.0: A 1.0.0" })]
+    [InlineData("'$(Configuration)' != ''", new[] { "net10.0: B 1.0.0" })]
+    public void Evaluate_ImportThatMayNotApply_OnlyAddsPackages(string condition, string[] expected)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.targets"] = $"""<Project><Import Project="Shared.targets" Condition="{condition}" /></Project>""",
+            ["Shared.targets"] = """<Project><ItemGroup><PackageReference Remove="A" /><PackageReference Include="B" Version="1.0.0" /></ItemGroup></Project>""",
+            [ProjectPath] = Project("net10.0", """<PackageReference Include="A" Version="1.0.0" />"""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(expected, packages);
+    }
+
+    [Theory]
+    [InlineData("Debug")]
+    [InlineData("Release")]
+    public void Evaluate_PackageOfOneConfiguration_IsKept(string configuration)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = Project("net10.0", $"""<PackageReference Include="A" Version="1.0.0" Condition="'$(Configuration)' == '{configuration}'" />"""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(["net10.0: A 1.0.0"], packages);
+    }
+
     [Fact]
     public void Evaluate_ChooseWithUnsupportedCondition_KeepsPackagesOfPossibleBranches()
     {
