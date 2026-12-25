@@ -34,13 +34,13 @@ public sealed partial class ProjectEvaluator(
     private readonly HashSet<string> _reportedExpressions = [];
 
     [GeneratedRegex(
-        @"\$\(\[MSBuild\]::GetPathOfFileAbove\(\s*'?(?<name>[^',()]+?)'?\s*(,\s*'?(?<directory>(\$\(\w+\)|[^'(),])*)'?\s*)?\)\)",
+        @"\$\(\[MSBuild\]::GetPathOfFileAbove\(\s*'?(?<name>(\$\(\w+\)|[^',()])+?)'?\s*(,\s*'?(?<directory>(\$\(\w+\)|[^'(),])*)'?\s*)?\)\)",
         RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100
     )]
     private static partial Regex GetPathOfFileAboveRegex();
 
     [GeneratedRegex(
-        @"\$\(\[MSBuild\]::GetDirectoryNameOfFileAbove\(\s*'?(?<directory>(\$\(\w+\)|[^'(),])*)'?\s*,\s*'?(?<name>[^',()]+?)'?\s*\)\)",
+        @"\$\(\[MSBuild\]::GetDirectoryNameOfFileAbove\(\s*'?(?<directory>(\$\(\w+\)|[^'(),])*)'?\s*,\s*'?(?<name>(\$\(\w+\)|[^',()])+?)'?\s*\)\)",
         RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100
     )]
     private static partial Regex GetDirectoryNameOfFileAboveRegex();
@@ -346,8 +346,11 @@ public sealed partial class ProjectEvaluator(
         }
     }
 
-    private void SetCurrentFile(Dictionary<string, string> properties, string filePath) =>
+    private void SetCurrentFile(Dictionary<string, string> properties, string filePath)
+    {
+        properties["MSBuildThisFile"] = Path.GetFileName(filePath);
         properties["MSBuildThisFileDirectory"] = $"{Path.GetDirectoryName(GetFullPath(filePath))}{Path.DirectorySeparatorChar}";
+    }
 
     private bool? EvaluateCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties)
     {

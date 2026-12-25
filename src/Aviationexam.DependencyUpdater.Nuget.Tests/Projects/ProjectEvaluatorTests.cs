@@ -225,6 +225,7 @@ public sealed class ProjectEvaluatorTests
     [InlineData("""<Import Project="..\Missing.props" Condition="Exists('..\Missing.props')" />""", "net9.0")]
     [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props', '$(MSBuildThisFileDirectory)'))" />""", "net10.0")]
     [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props'))" />""", "net10.0")]
+    [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('$(MSBuildThisFile)', '$(MSBuildThisFileDirectory)../'))" />""", "net8.0")]
     [InlineData("""<Import Project="$([MSBuild]::GetPathOfFileAbove('Shared.props', '$(MSBuildThisFileDirectory)..'))" />""", "net7.0")]
     [InlineData("""<Import Project="$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)..', 'Shared.props'))\Shared.props" />""", "net7.0")]
     [InlineData("""<Import Project="..\..\outside\Outside.props" />""", "net9.0")]
