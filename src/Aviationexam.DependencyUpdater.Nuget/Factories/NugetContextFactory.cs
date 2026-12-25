@@ -52,7 +52,9 @@ public sealed class NugetContextFactory(
                 IReadOnlyCollection<NugetTargetFramework> (x) => x.AsValueEnumerable().SelectMany(y => y.TargetFrameworks).Distinct().ToList()
             );
 
-        var dependencies = nugetFinder.GetDirectoryPackagesPropsFiles(repositoryConfig)
+        var centralPackageFiles = nugetFinder.GetDirectoryPackagesPropsFiles(repositoryConfig).AsValueEnumerable().ToList();
+
+        var dependencies = centralPackageFiles
             .AsValueEnumerable()
             .SelectMany(x => nugetDirectoryPackagesPropsParser.Parse(repositoryConfig.RepositoryPath, x, packagesTargetFrameworks, [NugetTargetFramework.Any]))
             .Concat(csprojDependencies.AsValueEnumerable().Where(x => x.NugetPackage is NugetPackageReference { VersionRange: not null }))
@@ -65,6 +67,10 @@ public sealed class NugetContextFactory(
         )
         {
             ProjectReferences = projectReferences,
+            CentralPackageFiles = centralPackageFiles
+                .AsValueEnumerable()
+                .Select(x => (x.RelativePath, nugetDirectoryPackagesPropsParser.HasImport(repositoryConfig.RepositoryPath, x)))
+                .ToList(),
         };
     }
 }

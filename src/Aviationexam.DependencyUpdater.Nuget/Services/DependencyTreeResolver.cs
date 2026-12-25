@@ -14,8 +14,7 @@ using System.Threading.Tasks;
 namespace Aviationexam.DependencyUpdater.Nuget.Services;
 
 /// <summary>
-/// Walks the dependency tree of each project, to find the target frameworks in which centrally declared packages
-/// without a direct reference are restored. It assumes that central versions also apply to transitive dependencies.
+/// Walks the dependency tree of each project, to find the target frameworks in which centrally declared packages are restored. It assumes that central versions also apply to transitive dependencies.
 /// </summary>
 public sealed class DependencyTreeResolver(
     IDependencyVersionsFetcher dependencyVersionsFetcher,
@@ -24,8 +23,8 @@ public sealed class DependencyTreeResolver(
 )
 {
     /// <returns>
-    /// The context in which each central version without a direct reference has the target frameworks that reach it.
-    /// It also keeps <see cref="NugetTargetFramework.Any"/>, because an update can bring the package to another target framework.
+    /// The context in which each unconditional central version also has the target frameworks that reach it transitively,
+    /// and <see cref="NugetTargetFramework.Any"/>, because an update can bring the package to another target framework.
     /// </returns>
     public async Task<NugetUpdaterContext> ResolveTargetFrameworksAsync(
         NugetUpdaterContext context,
@@ -34,7 +33,7 @@ public sealed class DependencyTreeResolver(
         CancellationToken cancellationToken
     )
     {
-        if (!context.Dependencies.Any(IsWithoutDirectReference))
+        if (!context.Dependencies.Any(IsUnconditionalCentralVersion))
         {
             return context;
         }
@@ -45,17 +44,27 @@ public sealed class DependencyTreeResolver(
         {
             Dependencies =
             [
-                .. context.Dependencies.Select(x => IsWithoutDirectReference(x) && reachedTargetFrameworks.TryGetValue(x, out var targetFrameworks)
-                    ? x with { TargetFrameworks = [.. targetFrameworks.OrderBy(y => y.TargetFramework, StringComparer.Ordinal), NugetTargetFramework.Any] }
+                .. context.Dependencies.Select(x => IsUnconditionalCentralVersion(x)
+                    ? x with
+                    {
+                        TargetFrameworks =
+                        [
+                            .. x.TargetFrameworks
+                                .Union(reachedTargetFrameworks.GetValueOrDefault(x) ?? [])
+                                .Where(y => y != NugetTargetFramework.Any)
+                                .OrderBy(y => y.TargetFramework, StringComparer.Ordinal),
+                            NugetTargetFramework.Any,
+                        ],
+                    }
                     : x
                 ),
             ],
         };
     }
 
-    private static bool IsWithoutDirectReference(NugetDependency dependency) =>
+    private static bool IsUnconditionalCentralVersion(NugetDependency dependency) =>
         dependency.NugetFile.Type is ENugetFileType.DirectoryPackagesProps
-        && dependency.TargetFrameworks.Contains(NugetTargetFramework.Any);
+        && dependency.NugetPackage is NugetPackageVersion { Condition: null or "" };
 
     private async Task<IReadOnlyDictionary<NugetDependency, HashSet<NugetTargetFramework>>> WalkTreesAsync(
         NugetUpdaterContext context,
@@ -67,6 +76,10 @@ public sealed class DependencyTreeResolver(
         var centralVersions = context.Dependencies
             .Where(x => x.NugetFile.Type is ENugetFileType.DirectoryPackagesProps)
             .ToLookup(x => x.NugetPackage.GetPackageName(), StringComparer.OrdinalIgnoreCase);
+        var centralFiles = context.ProjectReferences
+            .Select(x => x.ProjectPath)
+            .Distinct()
+            .ToDictionary(x => x, x => GetCentralFiles(context.CentralPackageFiles, x));
         var reachedTargetFrameworks = new Dictionary<NugetDependency, HashSet<NugetTargetFramework>>();
         var packagesMetadata = new ConcurrentDictionary<Package, PackageVersionWithDependencySets?>();
         var parallelOptions = new ParallelOptions
@@ -89,7 +102,7 @@ public sealed class DependencyTreeResolver(
         var level = directReferences
             .SelectMany(x => x.SelectMany(reference => reference.NugetPackage.GetVersion() is { } version
                 ? [new TreeNode(x.Key, new Package(reference.NugetPackage.GetPackageName(), version))]
-                : GetCentralVersions(centralVersions, reference.NugetPackage.GetPackageName(), x.Key).SelectMany(central => GetNodes(central, x.Key))
+                : GetCentralVersions(centralVersions, centralFiles, reference.NugetPackage.GetPackageName(), x.Key).SelectMany(central => GetNodes(central, x.Key))
             ))
             .ToHashSet();
         var visitedNodes = level.ToHashSet();
@@ -119,7 +132,7 @@ public sealed class DependencyTreeResolver(
 
                 foreach (var dependency in dependencies)
                 {
-                    var applicableVersions = GetCentralVersions(centralVersions, dependency.Id, project);
+                    var applicableVersions = GetCentralVersions(centralVersions, centralFiles, dependency.Id, project);
 
                     foreach (var centralVersion in applicableVersions)
                     {
@@ -149,18 +162,47 @@ public sealed class DependencyTreeResolver(
     }
 
     /// <summary>
-    /// Gets the declarations from the directories above the project, without those conditioned on another target framework.
+    /// Gets the central files that apply to the project: the nearest one, and the next one above for as long as a file has an import.
+    /// The import is not evaluated, so an unrelated import can add a file, which only makes the checks stricter.
+    /// </summary>
+    private static IReadOnlySet<string> GetCentralFiles(
+        IReadOnlyCollection<(string Path, bool HasImport)> centralPackageFiles,
+        string projectPath
+    )
+    {
+        var applicableFiles = new HashSet<string>();
+
+        foreach (
+            var (path, hasImport) in centralPackageFiles
+                .Where(x => Path.GetDirectoryName(x.Path) is not { Length: > 0 } directory
+                            || projectPath.StartsWith($"{directory}{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                )
+                .OrderByDescending(x => x.Path.Length)
+        )
+        {
+            applicableFiles.Add(path);
+
+            if (!hasImport)
+            {
+                break;
+            }
+        }
+
+        return applicableFiles;
+    }
+
+    /// <summary>
+    /// Gets the declarations from the central files of the project, without those conditioned on another target framework.
     /// </summary>
     private static IReadOnlyCollection<NugetDependency> GetCentralVersions(
         ILookup<string, NugetDependency> centralVersions,
+        IReadOnlyDictionary<string, IReadOnlySet<string>> centralFiles,
         string packageName,
         ProjectTarget project
     ) =>
     [
         .. centralVersions[packageName]
-            .Where(x => Path.GetDirectoryName(x.NugetFile.RelativePath) is not { Length: > 0 } directory
-                        || project.ProjectPath.StartsWith($"{directory}{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-            )
+            .Where(x => centralFiles[project.ProjectPath].Contains(x.NugetFile.RelativePath))
             .Where(x => x.NugetPackage is not NugetPackageVersion { Condition.Length: > 0 } || x.TargetFrameworks.Contains(project.TargetFramework)),
     ];
 

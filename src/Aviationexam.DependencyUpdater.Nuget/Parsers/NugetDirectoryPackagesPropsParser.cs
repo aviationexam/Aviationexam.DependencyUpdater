@@ -70,6 +70,13 @@ public class NugetDirectoryPackagesPropsParser(
             .ToList();
     }
 
+    public bool HasImport(string repositoryPath, NugetFile nugetFile)
+    {
+        using var stream = fileSystem.FileOpen(nugetFile.GetFullPath(repositoryPath), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        return XDocument.Load(stream).Descendants().AsValueEnumerable().Any(x => x.Name.LocalName == "Import");
+    }
+
     private IReadOnlyCollection<NugetTargetFramework> GetEffectiveTargetFrameworks(
         string? conditionalTargetFramework,
         string packageName,

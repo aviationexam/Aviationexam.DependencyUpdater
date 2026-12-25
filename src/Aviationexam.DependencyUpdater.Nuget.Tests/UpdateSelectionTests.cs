@@ -12,6 +12,7 @@ using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
 using Aviationexam.DependencyUpdater.Nuget.Writers;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -146,7 +147,7 @@ public sealed class UpdateSelectionTests
         );
 
         // Assert
-        Assert.Equal([new NugetTargetFramework(Net100)], Assert.Single(candidates).NugetDependency.TargetFrameworks);
+        Assert.Equal([new NugetTargetFramework(Net100), NugetTargetFramework.Any], Assert.Single(candidates).NugetDependency.TargetFrameworks);
     }
 
     [Fact]
@@ -288,26 +289,6 @@ public sealed class UpdateSelectionTests
     }
 
     [Fact]
-    public async Task CentralVersionNewlyReachedByUpdate_BlocksUpdate()
-    {
-        // Arrange
-        var feed = new InMemoryPackageFeed
-        {
-            { A1, [] },
-            { A2, [new DependencySet(Net80, [AtLeast(B4)])] },
-            { B3, [] },
-            { B4, [] },
-        };
-        var context = ReadCentrallyManagedProject([A1], A1, B3);
-
-        // Act
-        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
-
-        // Assert
-        Assert.Empty(updates);
-    }
-
-    [Fact]
     public async Task CentralVersionWithoutPackageReference_MustSupportTargetFrameworksThatRestoreIt()
     {
         // Arrange
@@ -330,27 +311,6 @@ public sealed class UpdateSelectionTests
             [new NugetTargetFramework(Net100), new NugetTargetFramework(Net80), NugetTargetFramework.Any],
             candidate.NugetDependency.TargetFrameworks
         );
-    }
-
-    [Fact]
-    public async Task DependencyIsReferencedDirectlyInHigherVersion_DoesNotFollowLowerVersion()
-    {
-        // Arrange
-        var feed = new InMemoryPackageFeed
-        {
-            { Near, [new DependencySet(NetStandard20, [AtLeast(C1)])] },
-            { C1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
-            { C2, [] },
-            { B3, [] },
-            { B4, [new DependencySet(Net100, [])] },
-        };
-        var context = ReadCentrallyManagedProject([Near, C2], Near, C2, B3);
-
-        // Act
-        var updates = await SelectUpdatesAsync(feed, ignoreEntries: [], context);
-
-        // Assert
-        Assert.Equal([B4], updates);
     }
 
     [Fact]
@@ -404,30 +364,6 @@ public sealed class UpdateSelectionTests
     }
 
     [Fact]
-    public async Task ConditionalCentralVersionIsNotReferenced_DoesNotLimitItsDependencies()
-    {
-        // Arrange
-        var feed = new InMemoryPackageFeed
-        {
-            { A1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
-            { B3, [] },
-            { B4, [new DependencySet(Net100, [])] },
-            { C1, [] },
-        };
-        var context = ReadRepository(new InMemoryFileSystem
-        {
-            ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1, $"'$(TargetFramework)' == '{Net80}'"), CentralVersion(B3), CentralVersion(C1)),
-            ["Project.csproj"] = Project(Net80, C1),
-        });
-
-        // Act
-        var candidates = await SelectCandidatesAsync(feed, ignoreEntries: [], context);
-
-        // Assert
-        Assert.Equal("B", Assert.Single(candidates).NugetDependency.NugetPackage.GetPackageName());
-    }
-
-    [Fact]
     public async Task ReferenceIsInImportedFile_UsesCentralVersionsOfTheProject()
     {
         // Arrange
@@ -457,6 +393,178 @@ public sealed class UpdateSelectionTests
         // Assert
         Assert.Empty(candidates);
     }
+
+    [Fact]
+    public async Task CentralVersionNewlyReachedByUpdate_SelectsVersionWithoutIgnoredMajor()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A15, [] },
+            { A2, [new DependencySet(Net80, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadCentrallyManagedProject([A1], A1, B3);
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
+
+        // Assert
+        Assert.Equal([A15], updates);
+    }
+
+    [Fact]
+    public async Task CentralVersionNewlyReachedByUpdate_ChecksItsDependencies()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(Net80, [AtLeast(C1)])] },
+            { C1, [new DependencySet(Net80, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadCentrallyManagedProject([A1], A1, B3, C1);
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
+
+        // Assert
+        Assert.Empty(updates);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CentralVersionReferencedInOtherTargetFramework_BlocksUpdateThatNeedsIgnoredMajor(bool isAlreadyReached)
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, isAlreadyReached ? [new DependencySet(NetStandard20, [AtLeast(B3)])] : [] },
+            { A2, [new DependencySet(Net80, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], ReadProjectsWithDifferentTargetFrameworks());
+
+        // Assert
+        Assert.Empty(updates);
+    }
+
+    [Fact]
+    public async Task CentralVersionReferencedInOtherTargetFramework_MustSupportTargetFrameworksThatRestoreIt()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
+            { B3, [] },
+            { B4, [new DependencySet(Net100, [])] },
+        };
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, ignoreEntries: [], ReadProjectsWithDifferentTargetFrameworks());
+
+        // Assert
+        Assert.Empty(updates);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HigherVersionIsDeclared_DoesNotFollowLowerVersion(bool isDeclaredCentrally)
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { Near, [new DependencySet(NetStandard20, [AtLeast(C1)])] },
+            { C1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
+            { C2, [] },
+            { B3, [] },
+            { B4, [new DependencySet(Net100, [])] },
+        };
+        var reference = $"<PackageReference Include=\"{C2.Name}\" Version=\"{C2.Version.GetSerializedVersion()}\" />";
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions([CentralVersion(Near), CentralVersion(B3), .. isDeclaredCentrally ? [CentralVersion(C2)] : Array.Empty<string>()]),
+            ["Project.csproj"] = Project(Net80, Near).Replace("</ItemGroup>", isDeclaredCentrally ? "</ItemGroup>" : $"{reference}</ItemGroup>", StringComparison.Ordinal),
+        });
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, ignoreEntries: [], context);
+
+        // Assert
+        Assert.Equal([B4], updates);
+    }
+
+    [Fact]
+    public async Task CentralVersionIsForOtherTargetFramework_DoesNotFollowIt()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { C1, [] },
+            { C2, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
+            { B3, [] },
+            { B4, [new DependencySet(Net100, [])] },
+        };
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(
+                CentralVersion(C1, $"'$(TargetFramework)' == '{Net80}'"),
+                CentralVersion(C2, $"'$(TargetFramework)' == '{Net100}'"),
+                CentralVersion(B3)
+            ),
+            ["Project.csproj"] = Project($"{Net80};{Net100}", C1),
+        });
+
+        // Act
+        var candidates = await SelectCandidatesAsync(feed, ignoreEntries: [], context);
+
+        // Assert
+        Assert.Contains(candidates, x => x.NugetDependency.NugetPackage.GetPackageName() == B3.Name);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("<Import Project=\"$([MSBuild]::GetPathOfFileAbove(Directory.Packages.props, $(MSBuildThisFileDirectory)..))\" />", false)]
+    public async Task NestedCentralFile_UsesParentFileOnlyWithImport(string import, bool isUpdateAllowed)
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
+            { B3, [] },
+            { B4, [new DependencySet(Net100, [])] },
+            { C1, [] },
+        };
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(CentralVersion(B3), CentralVersion(C1)),
+            ["Root.csproj"] = Project(Net100, C1),
+            ["Nested/Directory.Packages.props"] = CentralVersions(import, CentralVersion(A1)),
+            ["Nested/Nested.csproj"] = Project(Net80, A1),
+        });
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, ignoreEntries: [], context);
+
+        // Assert
+        Assert.Equal(isUpdateAllowed ? [B4] : [], updates);
+    }
+
+    private static NugetUpdaterContext ReadProjectsWithDifferentTargetFrameworks() => ReadRepository(new InMemoryFileSystem
+    {
+        ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1), CentralVersion(B3)),
+        ["First/First.csproj"] = Project(Net100, B3),
+        ["Second/Second.csproj"] = Project(Net80, A1),
+    });
 
     private static NugetUpdaterContext ReadCentrallyManagedProject(Package[] referencedPackages, params Package[] centralVersions) => ReadRepository(new InMemoryFileSystem
     {
