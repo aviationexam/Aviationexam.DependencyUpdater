@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'src/Aviationexam.DependencyUpdater.Repository.GitHub.Proxy/**' # Not part of the NuGet package
 
 jobs:
   publish:
