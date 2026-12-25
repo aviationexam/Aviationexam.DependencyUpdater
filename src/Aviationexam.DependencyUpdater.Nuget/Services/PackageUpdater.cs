@@ -225,8 +225,9 @@ public sealed class PackageUpdater(
             var conflictingVersionStr = groupPackageVersions.TryGetValue(conflictingPackageVersion.Name, out var frameworkVersions)
                 ? nugetUpdateCandidate.NugetDependency.TargetFrameworks
                     .AsValueEnumerable()
-                    .Where(tf => frameworkVersions.ContainsKey(tf.TargetFramework))
-                    .Select(tf => frameworkVersions[tf.TargetFramework].GetSerializedVersion())
+                    .Select(tf => frameworkVersions.TryGetVersion(tf.TargetFramework, out var version) ? version.GetSerializedVersion() : null)
+                    .Where(version => version is not null)
+                    .Distinct()
                     .JoinToString(", ")
                 : "unknown";
 

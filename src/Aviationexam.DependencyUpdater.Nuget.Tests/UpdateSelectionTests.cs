@@ -2,8 +2,11 @@ using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Interfaces;
 using Aviationexam.DependencyUpdater.Interfaces.Repository;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
+using Aviationexam.DependencyUpdater.Nuget.Factories;
 using Aviationexam.DependencyUpdater.Nuget.Filtering;
+using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
+using Aviationexam.DependencyUpdater.Nuget.Parsers;
 using Aviationexam.DependencyUpdater.Nuget.Services;
 using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
 using Aviationexam.DependencyUpdater.Nuget.Writers;
@@ -222,20 +225,130 @@ public sealed class UpdateSelectionTests
         Assert.Empty(updates);
     }
 
+    [Fact]
+    public async Task CentralVersionWithoutPackageReference_BlocksUpdateThatNeedsIgnoredMajor()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
+            { A2, [new DependencySet(Net80, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadCentrallyManagedProject([A1], A1, B3);
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
+
+        // Assert
+        Assert.Empty(updates);
+    }
+
+    [Fact]
+    public async Task CentralVersionWithoutPackageReference_BlocksUpdateThatNeedsHigherVersion()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(NetStandard20, [AtLeast(B3)])] },
+            { A2, [new DependencySet(Net80, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadCentrallyManagedProject([A1], A1, B3);
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, ignoreEntries: [], context);
+
+        // Assert
+        Assert.Equal([B4], updates);
+    }
+
+    [Fact]
+    public async Task CentralVersionNewlyReachedByUpdate_BlocksUpdate()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(Net80, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadCentrallyManagedProject([A1], A1, B3);
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
+
+        // Assert
+        Assert.Empty(updates);
+    }
+
+    private static NugetUpdaterContext ReadCentrallyManagedProject(Package[] referencedPackages, params Package[] centralVersions) => ReadRepository(new InMemoryFileSystem
+    {
+        ["Directory.Packages.props"] = CentralVersions([.. centralVersions.Select(x => CentralVersion(x))]),
+        ["Project.csproj"] = Project($"{Net80};{Net100}", referencedPackages),
+    });
+
+    private static string CentralVersion(Package package, string? condition = null) =>
+        $"<PackageVersion Include=\"{package.Name}\" Version=\"{package.Version.GetSerializedVersion()}\" Condition=\"{condition}\" />";
+
+    private static string CentralVersions(params string[] versions) => $"<Project><ItemGroup>{string.Concat(versions)}</ItemGroup></Project>";
+
+    private static string Project(string targetFrameworks, params Package[] referencedPackages) => $"""
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFrameworks>{targetFrameworks}</TargetFrameworks>
+          </PropertyGroup>
+          <ItemGroup>
+            {string.Concat(referencedPackages.Select(x => $"<PackageReference Include=\"{x.Name}\" />"))}
+          </ItemGroup>
+        </Project>
+        """;
+
+    private static NugetUpdaterContext ReadRepository(InMemoryFileSystem fileSystem)
+    {
+        var conditionalTargetFrameworkResolver = new ConditionalTargetFrameworkResolver(NullLogger<ConditionalTargetFrameworkResolver>.Instance);
+
+        return new NugetContextFactory(
+            new NugetFinder(fileSystem),
+            new NugetConfigParser(fileSystem, NullLogger<NugetConfigParser>.Instance),
+            new NugetDirectoryPackagesPropsParser(fileSystem, NullLogger<NugetDirectoryPackagesPropsParser>.Instance, conditionalTargetFrameworkResolver),
+            new NugetCsprojParser(fileSystem, NullLogger<NugetCsprojParser>.Instance, conditionalTargetFrameworkResolver),
+            new DotnetToolsParser(fileSystem, NullLogger<DotnetToolsParser>.Instance)
+        ).CreateContext(
+            new RepositoryConfig { RepositoryPath = InMemoryFileSystem.RepositoryPath },
+            defaultTargetFrameworks: []
+        );
+    }
+
     private static async Task<IReadOnlyCollection<Package>> SelectUpdatesAsync(
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
         params NugetDependency[] dependencies
+    ) => await SelectUpdatesAsync(feed, ignoreEntries, new NugetUpdaterContext([], dependencies));
+
+    private static async Task<IReadOnlyCollection<Package>> SelectUpdatesAsync(
+        InMemoryPackageFeed feed,
+        IReadOnlyCollection<IgnoreEntry> ignoreEntries,
+        NugetUpdaterContext context
     ) =>
     [
-        .. (await SelectCandidatesAsync(feed, ignoreEntries, dependencies))
+        .. (await SelectCandidatesAsync(feed, ignoreEntries, context))
             .Select(x => new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion))),
     ];
+
+    private static Task<IReadOnlyCollection<NugetUpdateCandidate>> SelectCandidatesAsync(
+        InMemoryPackageFeed feed,
+        IReadOnlyCollection<IgnoreEntry> ignoreEntries,
+        params NugetDependency[] dependencies
+    ) => SelectCandidatesAsync(feed, ignoreEntries, new NugetUpdaterContext([], dependencies));
 
     private static async Task<IReadOnlyCollection<NugetUpdateCandidate>> SelectCandidatesAsync(
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
-        params NugetDependency[] dependencies
+        NugetUpdaterContext context
     )
     {
         var analyzer = new DependencyAnalyzer(
@@ -248,7 +361,7 @@ public sealed class UpdateSelectionTests
         );
 
         var result = await analyzer.AnalyzeDependenciesAsync(
-            new NugetUpdaterContext([], dependencies),
+            context,
             new Dictionary<NugetSource, NugetSourceRepository>(),
             ignoreEntries,
             new CachingConfiguration { MaxCacheAge = null },
