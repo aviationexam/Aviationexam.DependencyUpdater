@@ -54,6 +54,23 @@ public sealed class ProjectGraphTests
     }
 
     [Fact]
+    public void GetTargetFrameworks_WindowsVersionIsOmitted_FindsReferencedProject()
+    {
+        // Arrange
+        var graph = CreateGraph(new InMemoryFileSystem
+        {
+            [AppPath] = Project("net8.0-windows", LibraryReference),
+            [LibraryPath] = Project("net8.0-windows7.0", """<PackageReference Include="A" Version="1.0.0" />"""),
+        });
+
+        // Act
+        var targetFrameworks = GetTargetFrameworks(graph, LibraryPath, "A");
+
+        // Assert
+        Assert.Equal(["net8.0-windows", "net8.0-windows7.0"], targetFrameworks);
+    }
+
+    [Fact]
     public void GetTargetFrameworks_ReferenceOnlyForBuildOrder_IsNotFollowed()
     {
         // Arrange

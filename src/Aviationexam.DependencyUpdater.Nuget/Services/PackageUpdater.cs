@@ -44,6 +44,8 @@ public sealed class PackageUpdater(
     )
     {
         var pullRequestIds = new ConcurrentBag<string>();
+        var updateSelector = new UpdateSelector(nugetUpdaterContext.ProjectGraph, packageCatalog);
+
         foreach (var groupedPackagesToUpdate in groupedPackagesToUpdateQueue)
         {
             var pullRequestId = await ProcessSinglePackageGroupAsync(
@@ -55,7 +57,7 @@ public sealed class PackageUpdater(
                 restoreDirectory,
                 groupedPackagesToUpdate.GroupEntry,
                 groupedPackagesToUpdate.NugetUpdateCandidates,
-                packageCatalog,
+                updateSelector,
                 nugetUpdaterContext,
                 sourceRepositories,
                 cachingConfiguration,
@@ -82,7 +84,7 @@ public sealed class PackageUpdater(
         string? restoreDirectory,
         GroupEntry groupEntry,
         IReadOnlyCollection<NugetUpdateCandidate> nugetUpdateCandidates,
-        PackageCatalog packageCatalog,
+        UpdateSelector updateSelector,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -106,7 +108,7 @@ public sealed class PackageUpdater(
             authorEmail: gitMetadataConfig.CommitAuthorEmail
         );
 
-        var updateSelection = new UpdateSelector(nugetUpdaterContext.ProjectGraph, packageCatalog).Select([
+        var updateSelection = updateSelector.Select([
             .. nugetUpdateCandidates.Where(x => gitWorkspace.IsPathInsideRepository(x.NugetDependency.NugetFile.GetFullPath(gitWorkspace.GetWorkspaceDirectory()))),
         ]);
         LogRejectedUpdates(updateSelection.RejectedUpdates);

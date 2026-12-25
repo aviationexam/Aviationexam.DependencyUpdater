@@ -1,4 +1,5 @@
 using Aviationexam.DependencyUpdater.Common;
+using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,7 +18,7 @@ public sealed class UpdateSelector(
 )
 {
     private readonly RestoreResolver _restoreResolver = new(projectGraph, packageCatalog);
-    private readonly Dictionary<ProjectContext, HashSet<(ERestoreProblem Type, string DependentName, string? PackageName)>> _currentProblems = [];
+    private readonly Dictionary<ProjectContext, RestoreResult> _currentResults = [];
 
     public UpdateSelection Select(IReadOnlyCollection<NugetUpdateCandidate> candidates)
     {
@@ -114,10 +115,16 @@ public sealed class UpdateSelector(
 
     private RestoreProblem? FindNewProblem(EvaluatedProject project, IReadOnlyCollection<NugetUpdateCandidate> updates)
     {
-        if (!_currentProblems.TryGetValue(project.Context, out var currentProblems))
+        if (!_currentResults.TryGetValue(project.Context, out var currentResult))
         {
-            currentProblems = [.. _restoreResolver.FindProblems(project, new Dictionary<PackageDeclaration, PackageVersion>()).Select(x => x.Key)];
-            _currentProblems.Add(project.Context, currentProblems);
+            currentResult = _restoreResolver.Restore(project, new Dictionary<PackageDeclaration, PackageVersion>());
+            _currentResults.Add(project.Context, currentResult);
+        }
+
+        // Central versions belong to many projects that do not restore the package
+        if (currentResult.PackageNames is { } packageNames && !updates.Any(x => packageNames.Contains(x.NugetDependency.NugetPackage.GetPackageName())))
+        {
+            return null;
         }
 
         var versions = updates.ToDictionary(
@@ -125,7 +132,7 @@ public sealed class UpdateSelector(
             PackageVersion (x) => x.PossiblePackageVersion.PackageVersion
         );
 
-        return _restoreResolver.FindProblems(project, versions).FirstOrDefault(x => !currentProblems.Contains(x.Key));
+        return _restoreResolver.Restore(project, versions).Problems.FirstOrDefault(x => currentResult.Problems.All(problem => problem.Key != x.Key));
     }
 
     private NugetUpdateCandidate GetResponsibleUpdate(

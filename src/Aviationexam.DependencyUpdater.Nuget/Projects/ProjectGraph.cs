@@ -1,4 +1,5 @@
 using Aviationexam.DependencyUpdater.Nuget.Models;
+using Aviationexam.DependencyUpdater.Nuget.Services;
 using NuGet.Frameworks;
 using System;
 using System.Collections.Generic;
@@ -68,8 +69,8 @@ public sealed class ProjectGraph
     /// </summary>
     public EvaluatedProject? GetReferencedProject(ProjectReference reference, string restoredTargetFramework) => NuGetFrameworkUtility.GetNearest(
         _projects[reference.ProjectPath],
-        NuGetFramework.Parse(restoredTargetFramework),
-        x => NuGetFramework.Parse(x.Context.TargetFramework)
+        TargetFrameworksResolver.Parse(restoredTargetFramework),
+        x => TargetFrameworksResolver.Parse(x.Context.TargetFramework)
     );
 
     private IReadOnlyCollection<EvaluatedProject> GetReferencedProjects(EvaluatedProject project)

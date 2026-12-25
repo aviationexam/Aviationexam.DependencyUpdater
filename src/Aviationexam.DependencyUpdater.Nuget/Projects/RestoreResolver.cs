@@ -31,7 +31,7 @@ public sealed class RestoreResolver(
 
     /// <param name="project">The restored project</param>
     /// <param name="updates">Versions that replace the declared ones</param>
-    public IReadOnlyCollection<RestoreProblem> FindProblems(
+    public RestoreResult Restore(
         EvaluatedProject project,
         IReadOnlyDictionary<PackageDeclaration, PackageVersion> updates
     )
@@ -50,22 +50,24 @@ public sealed class RestoreResolver(
 
             if (HaveSameVersions(previousPackages, resolution.Packages))
             {
-                return [.. GetProblems(project, resolution)];
+                return new RestoreResult(
+                    [.. GetProblems(project, resolution)],
+                    resolution.Packages.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                );
             }
         }
 
-        return
-        [
-            new RestoreProblem(
-                ERestoreProblem.UnknownVersions,
-                project.Context,
-                project.Context.ProjectPath,
-                Package: null,
-                RequiredVersion: null,
-                DependentDeclarations: [],
-                PackageDeclarations: []
-            ),
-        ];
+        var problem = new RestoreProblem(
+            ERestoreProblem.UnknownVersions,
+            project.Context,
+            project.Context.ProjectPath,
+            Package: null,
+            RequiredVersion: null,
+            DependentDeclarations: [],
+            PackageDeclarations: []
+        );
+
+        return new RestoreResult([problem], PackageNames: null);
     }
 
     private static bool HaveSameVersions(
