@@ -12,6 +12,12 @@ public static class NugetReleaseNotesParser
 {
     public static NugetRegistrationIndex ParseRegistrationIndex(
         Stream stream
+    ) => ParseRegistrationIndex(stream, null, null);
+
+    public static NugetRegistrationIndex ParseRegistrationIndex(
+        Stream stream,
+        NuGetVersion? from,
+        NuGetVersion? to
     )
     {
         using var document = JsonDocument.Parse(stream);
@@ -27,7 +33,11 @@ public static class NugetReleaseNotesParser
                 {
                     leaves.AddRange(ParseLeaves(items));
                 }
-                else if (page.TryGetProperty("@id", out var pageUrl) && pageUrl.ValueKind is JsonValueKind.String)
+                else if (
+                    page.TryGetProperty("@id", out var pageUrl)
+                    && pageUrl.ValueKind is JsonValueKind.String
+                    && (to is null || !IsOutsideRange(page, from, to))
+                )
                 {
                     externalPageUrls.Add(pageUrl.GetString()!);
                 }
@@ -36,6 +46,15 @@ public static class NugetReleaseNotesParser
 
         return new NugetRegistrationIndex(leaves, externalPageUrls);
     }
+
+    private static bool IsOutsideRange(
+        JsonElement page,
+        NuGetVersion? from,
+        NuGetVersion to
+    ) => NuGetVersion.TryParse(GetString(page, "lower"), out var lower)
+         && NuGetVersion.TryParse(GetString(page, "upper"), out var upper)
+         && lower <= upper
+         && (lower > to || (from is null ? upper < to : upper <= from));
 
     public static IReadOnlyCollection<NugetRegistrationLeaf> ParseRegistrationPage(
         Stream stream
