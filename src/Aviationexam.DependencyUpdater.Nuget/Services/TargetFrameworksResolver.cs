@@ -51,6 +51,9 @@ public sealed class TargetFrameworksResolver
         return nearestDependencySets;
     }
 
+    /// <summary>
+    /// Selects the dependency groups from the main feed, or from the fallback feed when the main one does not have the package.
+    /// </summary>
     public IReadOnlyCollection<DependencySet> GetPreferredDependencySets(
         IEnumerable<KeyValuePair<EPackageSource, IReadOnlyCollection<DependencySet>>> dependencySets,
         IReadOnlyCollection<NugetTargetFramework> targetFrameworks
@@ -65,7 +68,7 @@ public sealed class TargetFrameworksResolver
         .Select(x => GetNearestDependencySets(x.Value, targetFrameworks))
         .FirstOrDefault() ?? [];
 
-    private static NuGetFramework Parse(string targetFramework)
+    public static NuGetFramework Parse(string targetFramework)
     {
         var framework = NuGetFramework.Parse(targetFramework, DefaultFrameworkNameProvider.Instance);
 

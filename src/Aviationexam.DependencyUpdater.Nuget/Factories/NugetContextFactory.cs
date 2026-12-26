@@ -51,7 +51,9 @@ public sealed class NugetContextFactory(
             .Concat(csprojDependencies.AsValueEnumerable().Where(x => x.NugetPackage is NugetPackageReference { VersionRange: not null }))
             .Select(x => projectGraph.GetTargetFrameworks(PackageDeclaration.Create(x)) is { Count: > 0 } targetFrameworks ? x with { TargetFrameworks = targetFrameworks } : x)
             .Select(x => x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x)
-            .Distinct()
+            // A file imported by several projects is parsed for each of them
+            .GroupBy(PackageDeclaration.Create)
+            .Select(x => x.First() with { TargetFrameworks = [.. x.SelectMany(dependency => dependency.TargetFrameworks).Distinct()] })
             .Concat(dotnetToolsDependencies)
             .ToList();
 

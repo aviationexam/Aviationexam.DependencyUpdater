@@ -153,6 +153,30 @@ public sealed class NugetContextFactoryTests
         );
     }
 
+    [Fact]
+    public void CreateContext_ImportedFileIsNotUsedByEveryProject_ReturnsDeclarationOnce()
+    {
+        // Arrange
+        const string import = """<Project><Import Project="Common.targets" /><PropertyGroup><TargetFramework>{0}</TargetFramework></PropertyGroup></Project>""";
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Common.targets"] = """<Project><ItemGroup Condition="'$(UseA)' == 'true'"><PackageReference Include="A" Version="1.0.0" /></ItemGroup></Project>""",
+            ["First.csproj"] = import.Replace("{0}", "net8.0"),
+            ["Second.csproj"] = import.Replace("{0}", "net10.0"),
+        };
+
+        // Act
+        var dependencies = GetDependencies(fileSystem);
+
+        // Assert
+        Assert.Equal(
+            [
+                new(new NugetFile("Common.targets", ENugetFileType.Targets), new NugetPackageReference("A", VersionRange.Parse("1.0.0")), [new(Net80), new(Net100)]),
+            ],
+            dependencies
+        );
+    }
+
     private static NugetFile CentralVersionsFile(string path) => new(path, ENugetFileType.DirectoryPackagesProps);
 
     private static IReadOnlyCollection<NugetDependency> GetDependencies(InMemoryFileSystem fileSystem)

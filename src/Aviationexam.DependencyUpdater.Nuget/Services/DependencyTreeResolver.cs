@@ -81,13 +81,16 @@ public sealed class DependencyTreeResolver(
             CancellationToken = cancellationToken,
         };
 
-        var level = context.ProjectGraph.Nodes
-            .SelectMany(project => project.Packages.Values
-                .Where(x => x.Package.IsReferenced)
-                .SelectMany(x => x.Package.PossiblePackages)
-                .Select(x => new TreeNode(project, new Package(x.Name, x.Version)))
-            )
-            .ToHashSet();
+        var level = new HashSet<TreeNode>();
+        foreach (var project in context.ProjectGraph.Projects.Select(x => CreateRestoredProject(context.ProjectGraph, x)))
+        {
+            foreach (var package in project.Packages.Values.Where(x => x.IsReferenced))
+            {
+                AddReachedTargetFramework(package, project.TargetFramework);
+                level.UnionWith(package.PossiblePackages.Select(x => new TreeNode(project, new Package(x.Name, x.Version))));
+            }
+        }
+
         var visitedNodes = level.ToHashSet();
 
         while (level.Count > 0)
@@ -107,14 +110,13 @@ public sealed class DependencyTreeResolver(
                     continue;
                 }
 
-                var targetFramework = new NugetTargetFramework(project.Context.TargetFramework);
                 var dependencies = targetFrameworksResolver
-                    .GetPreferredDependencySets(metadata.DependencySets, [targetFramework])
+                    .GetPreferredDependencySets(metadata.DependencySets, [project.TargetFramework])
                     .SelectMany(x => x.Packages);
 
                 foreach (var dependency in dependencies)
                 {
-                    if (!project.Packages.TryGetValue(dependency.Id, out var restoredPackage))
+                    if (!project.Packages.TryGetValue(dependency.Id, out var declaredPackage))
                     {
                         if (dependency.MinVersion is { } minVersion)
                         {
@@ -124,25 +126,13 @@ public sealed class DependencyTreeResolver(
                         continue;
                     }
 
-                    var declaredPackage = restoredPackage.Package;
-
                     // The walk already starts from the versions of direct references
                     if (declaredPackage.IsReferenced)
                     {
                         continue;
                     }
 
-                    foreach (var declaration in declaredPackage.Declarations)
-                    {
-                        if (!reachedTargetFrameworks.TryGetValue(declaration, out var targetFrameworks))
-                        {
-                            targetFrameworks = [];
-                            reachedTargetFrameworks[declaration] = targetFrameworks;
-                        }
-
-                        targetFrameworks.Add(targetFramework);
-                    }
-
+                    AddReachedTargetFramework(declaredPackage, project.TargetFramework);
                     nextLevel.UnionWith(declaredPackage.PossiblePackages.Select(x => new TreeNode(project, new Package(x.Name, x.Version))));
                 }
             }
@@ -153,6 +143,38 @@ public sealed class DependencyTreeResolver(
         }
 
         return reachedTargetFrameworks;
+
+        void AddReachedTargetFramework(ProjectPackage package, NugetTargetFramework targetFramework)
+        {
+            foreach (var declaration in package.Declarations)
+            {
+                if (!reachedTargetFrameworks.TryGetValue(declaration, out var targetFrameworks))
+                {
+                    targetFrameworks = [];
+                    reachedTargetFrameworks[declaration] = targetFrameworks;
+                }
+
+                targetFrameworks.Add(targetFramework);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Combines the packages of the project and of the projects it references. The version declared by the project itself is used.
+    /// </summary>
+    private static RestoredProject CreateRestoredProject(ProjectGraph projectGraph, EvaluatedProject project)
+    {
+        var packages = new Dictionary<string, ProjectPackage>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var package in projectGraph.GetRestoredPackages(project))
+        {
+            if (!packages.TryAdd(package.Name, package) && package.IsReferenced)
+            {
+                packages[package.Name] = packages[package.Name] with { IsReferenced = true };
+            }
+        }
+
+        return new RestoredProject(new NugetTargetFramework(project.Context.TargetFramework), packages);
     }
 
     /// <returns>Null when the package is not available, so the dependencies of other packages are still checked.</returns>
@@ -185,5 +207,12 @@ public sealed class DependencyTreeResolver(
         }
     }
 
-    private sealed record TreeNode(ProjectNode Project, Package Package);
+    private sealed class RestoredProject(NugetTargetFramework targetFramework, IReadOnlyDictionary<string, ProjectPackage> packages)
+    {
+        public NugetTargetFramework TargetFramework { get; } = targetFramework;
+
+        public IReadOnlyDictionary<string, ProjectPackage> Packages { get; } = packages;
+    }
+
+    private sealed record TreeNode(RestoredProject Project, Package Package);
 }

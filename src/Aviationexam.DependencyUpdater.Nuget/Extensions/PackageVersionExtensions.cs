@@ -91,4 +91,12 @@ public static class PackageVersionExtensions
             return currentVersions;
         }
     }
+
+    /// <summary>
+    /// Whether the text is the same version, even when it is written differently, such as 1.0 and 1.0.0.
+    /// </summary>
+    public static bool IsSerializedAs(
+        this PackageVersion packageVersion,
+        string? value
+    ) => NuGetVersion.TryParse(value, out var version) && version.MapToPackageVersion() == new PackageVersion(packageVersion);
 }

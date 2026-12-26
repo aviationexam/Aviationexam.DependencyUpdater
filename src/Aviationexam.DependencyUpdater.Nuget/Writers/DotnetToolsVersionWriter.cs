@@ -78,6 +78,11 @@ public sealed class DotnetToolsVersionWriter(
             && toolEntryNode?.AsObject() is { } toolEntryObject
         )
         {
+            if (nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.IsSerializedAs(toolEntryObject["version"]?.ToString()))
+            {
+                return ESetVersion.VersionSet;
+            }
+
             toolEntryObject["version"] = nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion();
 
             fileStream.SetLength(0);

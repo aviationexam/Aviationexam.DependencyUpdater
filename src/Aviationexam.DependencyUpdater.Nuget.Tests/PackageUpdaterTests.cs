@@ -14,6 +14,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
 using static Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure.TestPackages;
+using static Aviationexam.DependencyUpdater.Nuget.Tests.Projects.ProjectEvaluatorTests;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Tests;
 
@@ -73,7 +74,7 @@ public sealed class PackageUpdaterTests
             executeRestore: true,
             restoreDirectory: null,
             groups,
-            new Dictionary<(Package, NugetTargetFramework), IReadOnlyCollection<PackageDependencyInfo>>(),
+            new PackageCatalog(new TargetFrameworksResolver()),
             new NugetUpdaterContext([], [dependency]),
             new Dictionary<NugetSource, NugetSourceRepository>(),
             new() { MaxCacheAge = null },
@@ -153,7 +154,7 @@ public sealed class PackageUpdaterTests
             executeRestore: false,
             restoreDirectory: null,
             groups,
-            new Dictionary<(Package, NugetTargetFramework), IReadOnlyCollection<PackageDependencyInfo>>(),
+            new PackageCatalog(new TargetFrameworksResolver()),
             new NugetUpdaterContext([], [.. candidates.Select(x => x.NugetDependency)]),
             new Dictionary<NugetSource, NugetSourceRepository>(),
             new() { MaxCacheAge = null },
@@ -165,5 +166,99 @@ public sealed class PackageUpdaterTests
         var expectedCalls = isMissing ? 0 : 1;
         workspace.Received(expectedCalls).CommitChanges(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
         workspace.Received(expectedCalls).Push(Arg.Any<string?>());
+    }
+
+    [Fact]
+    public async Task ProcessPackageUpdatesAsync_BranchContainsRejectedUpdate_RevertsIt()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var b3 = Package("B", 3, 0, 0);
+        const string propsFile = "Directory.Packages.props";
+        var fileSystem = new InMemoryFileSystem
+        {
+            [propsFile] = """
+                <Project>
+                  <ItemGroup>
+                    <PackageVersion Include="A" Version="2.0.0" />
+                    <PackageVersion Include="B" Version="2.0.0" />
+                  </ItemGroup>
+                </Project>
+                """,
+        };
+        var workspace = Substitute.For<ISourceVersioningWorkspace>();
+        workspace.GetBranchName().Returns("dependency-updater/nuget/group");
+        workspace.GetWorkspaceDirectory().Returns(InMemoryFileSystem.RepositoryPath);
+        workspace.IsPathInsideRepository(Arg.Any<string>()).Returns(true);
+        workspace.HasUncommitedChanges().Returns(true);
+        var sourceVersioning = Substitute.For<ISourceVersioning>();
+        sourceVersioning.CreateWorkspace(Arg.Any<GitCredentialsConfiguration>(), Arg.Any<string>(), "main", Arg.Any<string>(), Arg.Any<string>()).Returns(workspace);
+
+        var updater = new PackageUpdater(
+            new NugetVersionWriter(
+                new NugetDirectoryPackagesPropsVersionWriter(fileSystem),
+                new NugetCsprojVersionWriter(fileSystem),
+                new DotnetToolsVersionWriter(fileSystem, NullLogger<DotnetToolsVersionWriter>.Instance),
+                new Optional<IPackageFeedClient>(null)
+            ),
+            new NugetCli(NullLogger<NugetCli>.Instance),
+            Substitute.For<IRepositoryClient>(),
+            new ReleaseNotesCollector(Substitute.For<INugetReleaseNotesFetcher>(), NullLogger<ReleaseNotesCollector>.Instance),
+            NullLogger<PackageUpdater>.Instance
+        );
+        NugetUpdateCandidate[] candidates =
+        [
+            .. new[] { Package("A", 2, 0, 0), b3 }.Select(x => new NugetUpdateCandidate(
+                Uses(Package(x.Name, 1, 0, 0), Net100),
+                new PossiblePackageVersion(
+                    new PackageVersionWithDependencySets(x.Version)
+                    {
+                        DependencySets = new Dictionary<EPackageSource, IReadOnlyCollection<DependencySet>>(),
+                    },
+                    []
+                )
+            )),
+        ];
+        var groups = new Queue<(IReadOnlyCollection<NugetUpdateCandidate>, GroupEntry)>();
+        groups.Enqueue((candidates, new GroupEntry("group", [])));
+
+        var packageCatalog = new PackageCatalog(new TargetFrameworksResolver());
+        packageCatalog.Add("A", Package("A", 2, 0, 0).Version, new PackageVersionWithDependencySets(Package("A", 2, 0, 0).Version)
+        {
+            DependencySets = new Dictionary<EPackageSource, IReadOnlyCollection<DependencySet>>
+            {
+                [EPackageSource.Default] = [new DependencySet(Net80, [Exactly(Package("B", 2, 0, 0))])],
+            },
+        });
+
+        // Act
+        await updater.ProcessPackageUpdatesAsync(
+            sourceVersioning,
+            new() { RepositoryPath = "repo", SourceBranchName = "main", SubdirectoryPath = null },
+            new() { NugetFeedAuthentications = [] },
+            new(),
+            new() { CommitAuthor = "Updater", CommitAuthorEmail = "updater@example.org", Labels = [], Reviewers = [], UpdateSubmodules = [] },
+            executeRestore: false,
+            restoreDirectory: null,
+            groups,
+            packageCatalog,
+            new NugetUpdaterContext([], [.. candidates.Select(x => x.NugetDependency)])
+            {
+                ProjectGraph = Projects.ProjectGraphTests.CreateGraph(new InMemoryFileSystem
+                {
+                    [propsFile] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" /><PackageVersion Include="B" Version="1.0.0" />"""),
+                    ["App.csproj"] = Project(Net100, """<PackageReference Include="A" /><PackageReference Include="B" />"""),
+                }),
+            },
+            new Dictionary<NugetSource, NugetSourceRepository>(),
+            new() { MaxCacheAge = null },
+            "nuget",
+            cancellationToken
+        );
+
+        // Assert
+        var content = fileSystem[propsFile];
+        Assert.Contains("""Include="A" Version="1.0.0" """, content);
+        Assert.Contains("""Include="B" Version="3.0.0" """, content);
     }
 }

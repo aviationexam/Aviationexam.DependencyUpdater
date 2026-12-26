@@ -168,7 +168,7 @@ public sealed class UpdateSelectionTests
         var candidates = await SelectCandidatesAsync(
             feed, [IgnoreMajorOfB],
             Uses(A1, Net80),
-            Uses(A1, Net100),
+            Uses(A1, Net100) with { DeclarationIndex = 1 },
             Uses(B3, Net80)
         );
 
@@ -808,16 +808,21 @@ public sealed class UpdateSelectionTests
             NullLogger<DependencyAnalyzer>.Instance
         );
 
+        var cachingConfiguration = new CachingConfiguration { MaxCacheAge = null };
         var result = await analyzer.AnalyzeDependenciesAsync(
             context,
             new Dictionary<NugetSource, NugetSourceRepository>(),
             ignoreEntries,
-            new CachingConfiguration { MaxCacheAge = null },
+            cachingConfiguration,
             TestContext.Current.CancellationToken
         );
 
-        var selector = new UpdateSelector(context.ProjectGraph, result.PackageDependencies);
         var candidates = new PackageFilterer().FilterPackagesToUpdate(result).ToList();
+        await new PackageCatalogLoader(feed, NullLogger<PackageCatalogLoader>.Instance).LoadAsync(
+            result.PackageCatalog, candidates, context, new Dictionary<NugetSource, NugetSourceRepository>(), cachingConfiguration, TestContext.Current.CancellationToken
+        );
+
+        var selector = new UpdateSelector(context.ProjectGraph, result.PackageCatalog);
         var updates = isGroup
             ? selector.Select(candidates).Updates
             : candidates.SelectMany(x => selector.Select([x]).Updates);

@@ -529,6 +529,8 @@ groups:
 
 **Note:** The `update-types` field in groups is not supported. Use `patterns` to group packages.
 
+An update is left out when its dependencies do not fit the versions used by one of the affected projects. Packages that require an exact version of another package, such as `Microsoft.CodeAnalysis.*`, must be in one group with it, because they can only be updated together.
+
 ### Ignoring Dependencies
 
 Skip updates for specific packages or version ranges:

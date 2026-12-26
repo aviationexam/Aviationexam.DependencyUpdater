@@ -35,7 +35,7 @@ public sealed class PackageUpdater(
         bool executeRestore,
         string? restoreDirectory,
         Queue<(IReadOnlyCollection<NugetUpdateCandidate> NugetUpdateCandidates, GroupEntry GroupEntry)> groupedPackagesToUpdateQueue,
-        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>> packageDependencies,
+        PackageCatalog packageCatalog,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -44,6 +44,8 @@ public sealed class PackageUpdater(
     )
     {
         var pullRequestIds = new ConcurrentBag<string>();
+        var updateSelector = new UpdateSelector(nugetUpdaterContext.ProjectGraph, packageCatalog);
+
         foreach (var groupedPackagesToUpdate in groupedPackagesToUpdateQueue)
         {
             var pullRequestId = await ProcessSinglePackageGroupAsync(
@@ -55,7 +57,7 @@ public sealed class PackageUpdater(
                 restoreDirectory,
                 groupedPackagesToUpdate.GroupEntry,
                 groupedPackagesToUpdate.NugetUpdateCandidates,
-                packageDependencies,
+                updateSelector,
                 nugetUpdaterContext,
                 sourceRepositories,
                 cachingConfiguration,
@@ -82,7 +84,7 @@ public sealed class PackageUpdater(
         string? restoreDirectory,
         GroupEntry groupEntry,
         IReadOnlyCollection<NugetUpdateCandidate> nugetUpdateCandidates,
-        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>> packageDependencies,
+        UpdateSelector updateSelector,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -106,10 +108,15 @@ public sealed class PackageUpdater(
             authorEmail: gitMetadataConfig.CommitAuthorEmail
         );
 
-        var updateSelection = new UpdateSelector(nugetUpdaterContext.ProjectGraph, packageDependencies).Select([
+        var updateSelection = updateSelector.Select([
             .. nugetUpdateCandidates.Where(x => gitWorkspace.IsPathInsideRepository(x.NugetDependency.NugetFile.GetFullPath(gitWorkspace.GetWorkspaceDirectory()))),
         ]);
         LogRejectedUpdates(updateSelection.RejectedUpdates);
+
+        if (updateSelection.Updates.Count > 0)
+        {
+            await RevertRejectedUpdatesAsync(gitWorkspace, updateSelection.RejectedUpdates, cancellationToken);
+        }
 
         var updatedPackages = await UpdatePackageVersionsAsync(
             gitWorkspace,
@@ -159,6 +166,35 @@ public sealed class PackageUpdater(
             updater,
             cancellationToken
         );
+    }
+
+    /// <summary>
+    /// Sets the original version of the rejected updates, because the branch can contain them from an earlier run.
+    /// </summary>
+    private async Task RevertRejectedUpdatesAsync(
+        ISourceVersioningWorkspace gitWorkspace,
+        IReadOnlyCollection<RejectedUpdate> rejectedUpdates,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (var candidate in rejectedUpdates.Select(x => x.Candidate))
+        {
+            if (candidate.NugetDependency.NugetPackage.GetVersion() is not { } originalVersion)
+            {
+                continue;
+            }
+
+            var originalPackageVersion = new PackageVersionWithDependencySets(originalVersion)
+            {
+                DependencySets = new Dictionary<EPackageSource, IReadOnlyCollection<DependencySet>>(),
+            };
+
+            await nugetVersionWriter.TrySetVersion(
+                candidate with { PossiblePackageVersion = new PossiblePackageVersion(originalPackageVersion, []) },
+                gitWorkspace,
+                cancellationToken
+            );
+        }
     }
 
     /// <returns>
