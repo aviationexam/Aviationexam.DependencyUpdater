@@ -12,7 +12,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ZLinq;
@@ -36,7 +35,7 @@ public sealed class PackageUpdater(
         bool executeRestore,
         string? restoreDirectory,
         Queue<(IReadOnlyCollection<NugetUpdateCandidate> NugetUpdateCandidates, GroupEntry GroupEntry)> groupedPackagesToUpdateQueue,
-        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<Package>> packageDependencies,
+        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>> packageDependencies,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -83,7 +82,7 @@ public sealed class PackageUpdater(
         string? restoreDirectory,
         GroupEntry groupEntry,
         IReadOnlyCollection<NugetUpdateCandidate> nugetUpdateCandidates,
-        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<Package>> packageDependencies,
+        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<PackageDependencyInfo>> packageDependencies,
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         CachingConfiguration cachingConfiguration,
@@ -107,14 +106,16 @@ public sealed class PackageUpdater(
             authorEmail: gitMetadataConfig.CommitAuthorEmail
         );
 
-        var packageVersions = new PackageVersionSet(nugetUpdaterContext.ProjectGraph, packageDependencies);
+        var updateSelection = new UpdateSelector(nugetUpdaterContext.ProjectGraph, packageDependencies).Select([
+            .. nugetUpdateCandidates.Where(x => gitWorkspace.IsPathInsideRepository(x.NugetDependency.NugetFile.GetFullPath(gitWorkspace.GetWorkspaceDirectory()))),
+        ]);
+        LogRejectedUpdates(updateSelection.RejectedUpdates);
 
         var updatedPackages = await UpdatePackageVersionsAsync(
             gitWorkspace,
-            nugetUpdateCandidates,
-            packageVersions,
+            updateSelection.Updates,
             cancellationToken
-        ).ToListAsync(cancellationToken);
+        );
 
         // Get existing pull request if it exists
         var pullRequestId = await repositoryClient.GetPullRequestForBranchAsync(
@@ -160,81 +161,56 @@ public sealed class PackageUpdater(
         );
     }
 
-    private async IAsyncEnumerable<NugetUpdateCandidate> UpdatePackageVersionsAsync(
+    /// <returns>
+    /// The updated packages, or an empty collection when one of them cannot be written.
+    /// The updates were selected to be restored together, so the others must not be published without it.
+    /// </returns>
+    private async Task<IReadOnlyCollection<NugetUpdateCandidate>> UpdatePackageVersionsAsync(
         ISourceVersioningWorkspace gitWorkspace,
         IReadOnlyCollection<NugetUpdateCandidate> packagesToUpdate,
-        PackageVersionSet packageVersions,
-        [EnumeratorCancellation] CancellationToken cancellationToken
+        CancellationToken cancellationToken
     )
     {
-        var packagesToUpdateQueue = new Queue<(NugetUpdateCandidate NugetUpdateCandidate, int Epoch)>(
-            packagesToUpdate.AsValueEnumerable().Select(x => (x, 0)).ToArray()
-        );
-        var epoch = 1;
-
-        while (packagesToUpdateQueue.TryDequeue(out var packageToUpdate))
+        foreach (var packageToUpdate in packagesToUpdate)
         {
-            if (packageToUpdate.Epoch == epoch)
+            if (await nugetVersionWriter.TrySetVersion(packageToUpdate, gitWorkspace, cancellationToken) is ESetVersion.VersionSet)
             {
-                LogVersionConflict(packageToUpdate.NugetUpdateCandidate, packageVersions);
                 continue;
             }
 
-            var trySetVersion = await nugetVersionWriter.TrySetVersion(
-                packageToUpdate.NugetUpdateCandidate,
-                gitWorkspace,
-                packageVersions,
-                cancellationToken
-            );
-
-            switch (trySetVersion)
+            if (logger.IsEnabled(LogLevel.Error))
             {
-                case ESetVersion.VersionSet:
-                    epoch++;
-                    yield return packageToUpdate.NugetUpdateCandidate;
-                    break;
-                case ESetVersion.VersionNotSet:
-                    packagesToUpdateQueue.Enqueue(packageToUpdate with { Epoch = epoch });
-                    break;
-                case ESetVersion.OutOfRepository:
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(trySetVersion), trySetVersion, null);
+                logger.LogError(
+                    "Cannot set version '{Version}' for package '{PackageName}': its declaration was not found in '{Path}'. The group is not updated",
+                    packageToUpdate.PossiblePackageVersion.PackageVersion.GetSerializedVersion(),
+                    packageToUpdate.NugetDependency.NugetPackage.GetPackageName(),
+                    packageToUpdate.NugetDependency.NugetFile.RelativePath
+                );
             }
+
+            return [];
         }
+
+        return packagesToUpdate;
     }
 
-    private void LogVersionConflict(
-        NugetUpdateCandidate nugetUpdateCandidate,
-        PackageVersionSet packageVersions
-    )
+    private void LogRejectedUpdates(IReadOnlyCollection<RejectedUpdate> rejectedUpdates)
     {
-        if (packageVersions.FindConflict(nugetUpdateCandidate) is { } conflict)
+        if (!logger.IsEnabled(LogLevel.Error))
         {
-            if (logger.IsEnabled(LogLevel.Error))
-            {
-                logger.LogError(
-                    "Cannot update '{PackageName}' to version '{Version}': it requires '{ConflictingPackageName}' version '{ConflictingPackageVersionRequired}', but project '{ProjectPath}' ({TargetFramework}) uses version '{ConflictingPackageVersionCurrent}'",
-                    nugetUpdateCandidate.NugetDependency.NugetPackage.GetPackageName(),
-                    nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion(),
-                    conflict.Required.Name,
-                    conflict.Required.Version.GetSerializedVersion(),
-                    conflict.Context.ProjectPath,
-                    conflict.Context.TargetFramework,
-                    conflict.CurrentVersion.GetSerializedVersion()
-                );
-            }
+            return;
         }
-        else
+
+        foreach (var (candidate, context, reason) in rejectedUpdates)
         {
-            if (logger.IsEnabled(LogLevel.Error))
-            {
-                logger.LogError(
-                    "Cannot set version '{Version}' for package '{PackageName}' due to conflicting version constraints from other packages",
-                    nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion(),
-                    nugetUpdateCandidate.NugetDependency.NugetPackage.GetPackageName()
-                );
-            }
+            logger.LogError(
+                "Cannot update '{PackageName}' to version '{Version}' in project '{ProjectPath}' ({TargetFramework}): {Reason}",
+                candidate.NugetDependency.NugetPackage.GetPackageName(),
+                candidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion(),
+                context.ProjectPath,
+                context.TargetFramework,
+                reason
+            );
         }
     }
 

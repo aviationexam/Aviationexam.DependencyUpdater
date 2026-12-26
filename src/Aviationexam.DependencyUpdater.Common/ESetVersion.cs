@@ -4,5 +4,4 @@ public enum ESetVersion
 {
     VersionSet,
     VersionNotSet,
-    OutOfRepository,
 }

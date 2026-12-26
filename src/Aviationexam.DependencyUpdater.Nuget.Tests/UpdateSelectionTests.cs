@@ -34,6 +34,11 @@ public sealed class UpdateSelectionTests
     private static readonly Package Far = Package("Far", 1, 0, 0);
     private static readonly Package Shared = Package("Shared", 1, 0, 0);
 
+    private static readonly Package Main1 = Package("Main", 1, 0, 0);
+    private static readonly Package Main2 = Package("Main", 2, 0, 0);
+    private static readonly Package Part1 = Package("Part", 1, 0, 0);
+    private static readonly Package Part2 = Package("Part", 2, 0, 0);
+
     private static readonly IgnoreEntry IgnoreMajorOfB = new("B", ["version-update:semver-major"]);
 
     [Fact]
@@ -242,6 +247,53 @@ public sealed class UpdateSelectionTests
             Uses(B3, Net100),
             Uses(B4, Net100)
         );
+
+        // Assert
+        Assert.Empty(updates);
+    }
+
+    [Theory]
+    [InlineData(1, false)] // Main cannot be updated, so Part must keep the exact version
+    [InlineData(2, true)]
+    public async Task PackagesWithExactVersions_AreUpdatedOnlyTogether(int blockerMajorVersion, bool areUpdated)
+    {
+        // Arrange
+        var blocker2 = Package("Blocker", 2, 0, 0);
+        var feed = new InMemoryPackageFeed
+        {
+            { Main1, [new DependencySet(Net80, [Exactly(Part1)])] },
+            { Main2, [new DependencySet(Net80, [Exactly(Part2), AtLeast(blocker2)])] },
+            { Part1, [] },
+            { Part2, [] },
+            { Package("Blocker", 1, 0, 0), [] },
+            { blocker2, [] },
+        };
+
+        // Act
+        var updates = await SelectGroupUpdatesAsync(
+            feed, [new IgnoreEntry("Blocker", ["version-update:semver-major"])],
+            Uses(Main1, Net100),
+            Uses(Part1, Net100),
+            Uses(Package("Blocker", blockerMajorVersion, 0, 0), Net100)
+        );
+
+        // Assert
+        Assert.Equal(areUpdated ? [Main2, Part2] : [], updates.OrderBy(x => x.Name, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task PackageWithExactDependencyIsNotUpdated_KeepsDependencyVersion()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { Main1, [new DependencySet(Net80, [Exactly(Part1)])] },
+            { Part1, [] },
+            { Part2, [] },
+        };
+
+        // Act
+        var updates = await SelectGroupUpdatesAsync(feed, ignoreEntries: [], Uses(Main1, Net100), Uses(Part1, Net100));
 
         // Assert
         Assert.Empty(updates);
@@ -709,20 +761,27 @@ public sealed class UpdateSelectionTests
         };
     }
 
-    private static async Task<IReadOnlyCollection<Package>> SelectUpdatesAsync(
+    private static Task<IReadOnlyCollection<Package>> SelectUpdatesAsync(
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
         params NugetDependency[] dependencies
-    ) => await SelectUpdatesAsync(feed, ignoreEntries, CreateContext(dependencies));
+    ) => SelectUpdatesAsync(feed, ignoreEntries, CreateContext(dependencies));
 
     private static async Task<IReadOnlyCollection<Package>> SelectUpdatesAsync(
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
         NugetUpdaterContext context
-    ) =>
+    ) => GetPackages(await SelectCandidatesAsync(feed, ignoreEntries, context));
+
+    private static async Task<IReadOnlyCollection<Package>> SelectGroupUpdatesAsync(
+        InMemoryPackageFeed feed,
+        IReadOnlyCollection<IgnoreEntry> ignoreEntries,
+        params NugetDependency[] dependencies
+    ) => GetPackages(await SelectCandidatesAsync(feed, ignoreEntries, CreateContext(dependencies), isGroup: true));
+
+    private static IReadOnlyCollection<Package> GetPackages(IReadOnlyCollection<NugetUpdateCandidate> candidates) =>
     [
-        .. (await SelectCandidatesAsync(feed, ignoreEntries, context))
-            .Select(x => new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion))),
+        .. candidates.Select(x => new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion))),
     ];
 
     private static Task<IReadOnlyCollection<NugetUpdateCandidate>> SelectCandidatesAsync(
@@ -734,7 +793,8 @@ public sealed class UpdateSelectionTests
     private static async Task<IReadOnlyCollection<NugetUpdateCandidate>> SelectCandidatesAsync(
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
-        NugetUpdaterContext context
+        NugetUpdaterContext context,
+        bool isGroup = false
     )
     {
         var targetFrameworksResolver = new TargetFrameworksResolver();
@@ -756,12 +816,12 @@ public sealed class UpdateSelectionTests
             TestContext.Current.CancellationToken
         );
 
-        var packageVersions = new PackageVersionSet(context.ProjectGraph, result.PackageDependencies);
+        var selector = new UpdateSelector(context.ProjectGraph, result.PackageDependencies);
+        var candidates = new PackageFilterer().FilterPackagesToUpdate(result).ToList();
+        var updates = isGroup
+            ? selector.Select(candidates).Updates
+            : candidates.SelectMany(x => selector.Select([x]).Updates);
 
-        return
-        [
-            .. new PackageFilterer().FilterPackagesToUpdate(result)
-                .Where(x => packageVersions.FindConflict(x) is null),
-        ];
+        return [.. updates];
     }
 }

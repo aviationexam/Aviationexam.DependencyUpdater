@@ -22,6 +22,8 @@ internal static class TestPackages
 
     public static PackageDependencyInfo AtLeast(Package package) => new(package.Name, package.Version);
 
+    public static PackageDependencyInfo Exactly(Package package) => new(package.Name, package.Version, MaxVersion: package.Version, IncludeMaxVersion: true);
+
     public static PackageDependencyInfo AnyVersion(string packageName) => new(packageName);
 
     public static NugetDependency Uses(Package package, params string[] targetFrameworks) => new(
