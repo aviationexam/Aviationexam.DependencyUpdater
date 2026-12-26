@@ -146,18 +146,16 @@ public sealed class DependencyTreeResolver(
 
         void AddReachedTargetFramework(ProjectPackage package, NugetTargetFramework targetFramework)
         {
-            if (package.Declaration is not { } declaration)
+            foreach (var declaration in package.Declarations)
             {
-                return;
-            }
+                if (!reachedTargetFrameworks.TryGetValue(declaration, out var targetFrameworks))
+                {
+                    targetFrameworks = [];
+                    reachedTargetFrameworks[declaration] = targetFrameworks;
+                }
 
-            if (!reachedTargetFrameworks.TryGetValue(declaration, out var targetFrameworks))
-            {
-                targetFrameworks = [];
-                reachedTargetFrameworks[declaration] = targetFrameworks;
+                targetFrameworks.Add(targetFramework);
             }
-
-            targetFrameworks.Add(targetFramework);
         }
     }
 

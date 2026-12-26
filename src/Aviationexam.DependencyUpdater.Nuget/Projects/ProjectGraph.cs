@@ -25,8 +25,7 @@ public sealed class ProjectGraph
         _projects = projects.ToLookup(x => x.Context.ProjectPath);
         _declarations = projects
             .SelectMany(project => GetRestoredPackages(project)
-                .Where(x => x.Declaration is not null)
-                .Select(x => (Declaration: x.Declaration!, Project: project, IsReferenced: x.IsReferenced && !IsReplaced(project, x)))
+                .SelectMany(x => x.Declarations.Select(declaration => (Declaration: declaration, Project: project, IsReferenced: x.IsReferenced && !IsReplaced(project, x))))
             )
             .ToLookup(x => x.Declaration, x => (x.Project, x.IsReferenced));
     }
