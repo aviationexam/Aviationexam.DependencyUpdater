@@ -178,7 +178,12 @@ public class GitSourceVersioningWorkspaceSubmoduleTests
             File.WriteAllText(Path.Join(superprojectWorkingCopy, "README.md"), "superproject");
             Git(superprojectWorkingCopy, "add", ".");
             Git(superprojectWorkingCopy, "commit", "-q", "-m", "Initial commit");
-            Git(superprojectWorkingCopy, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "-b", "main", submoduleRemote, "sub");
+            // Only the updater clone needs a checkout of the submodule.
+            Git(superprojectWorkingCopy, "config", "-f", ".gitmodules", "submodule.sub.path", "sub");
+            Git(superprojectWorkingCopy, "config", "-f", ".gitmodules", "submodule.sub.url", submoduleRemote);
+            Git(superprojectWorkingCopy, "config", "-f", ".gitmodules", "submodule.sub.branch", "main");
+            Git(superprojectWorkingCopy, "add", ".gitmodules");
+            Git(superprojectWorkingCopy, "update-index", "--add", "--cacheinfo", $"160000,{submoduleSha},sub");
             Git(superprojectWorkingCopy, "commit", "-q", "-m", "Add submodule");
             Git(superprojectWorkingCopy, "push", "-q", "origin", "HEAD:main");
 
