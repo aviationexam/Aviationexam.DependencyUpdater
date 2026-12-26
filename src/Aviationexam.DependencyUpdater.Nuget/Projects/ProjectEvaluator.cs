@@ -100,7 +100,10 @@ public sealed partial class ProjectEvaluator(
             var versionItem = reference.Version is null ? centralVersions.GetValueOrDefault(name) : reference;
             if (versionItem?.Version is { } version)
             {
-                packages[name] = new ProjectPackage(name, version, versionItem.Declaration, IsReferenced: true);
+                packages[name] = new ProjectPackage(name, version, versionItem.Declaration, IsReferenced: true)
+                {
+                    AlternativeDeclarations = [.. reference.AlternativeDeclarations.Union(versionItem.AlternativeDeclarations)],
+                };
             }
         }
 
@@ -110,7 +113,10 @@ public sealed partial class ProjectEvaluator(
             {
                 if (centralVersion.Version is { } version)
                 {
-                    packages.TryAdd(name, new ProjectPackage(name, version, centralVersion.Declaration, IsReferenced: false));
+                    packages.TryAdd(name, new ProjectPackage(name, version, centralVersion.Declaration, IsReferenced: false)
+                    {
+                        AlternativeDeclarations = centralVersion.AlternativeDeclarations,
+                    });
                 }
             }
         }
@@ -129,18 +135,28 @@ public sealed partial class ProjectEvaluator(
 
         foreach (var includedName in GetItemNames(item, "Include", properties))
         {
-            // NuGet uses the first item when a package is included twice
-            items.TryAdd(includedName, new PackageItem(
-                version,
-                versionOverride is null && item.Element.Attribute("Version") is not null ? _declarations[item.Element] : null
-            ));
+            var declaration = versionOverride is null && item.Element.Attribute("Version") is not null ? _declarations[item.Element] : null;
+
+            if (!items.TryGetValue(includedName, out var package))
+            {
+                items.Add(includedName, new PackageItem(version, declaration, AlternativeDeclarations: [], item.IsCertain));
+            }
+            // NuGet uses the first item when a package is included twice, so a later one matters only when the first one may not apply
+            else if (!package.IsCertain)
+            {
+                items[includedName] = package with
+                {
+                    AlternativeDeclarations = declaration is null ? package.AlternativeDeclarations : [.. package.AlternativeDeclarations, declaration],
+                    IsCertain = item.IsCertain,
+                };
+            }
         }
 
         foreach (var updatedName in GetItemNames(item, "Update", properties))
         {
-            if (version is not null && items.ContainsKey(updatedName))
+            if (version is not null && items.TryGetValue(updatedName, out var package))
             {
-                items[updatedName] = new PackageItem(version, Declaration: null);
+                items[updatedName] = package with { Version = version, Declaration = null, AlternativeDeclarations = [] };
             }
         }
 
@@ -362,7 +378,7 @@ public sealed partial class ProjectEvaluator(
                 .. elements
                     .Select(x => (Element: x, Applies: EvaluateItemCondition(x, filePath, properties)))
                     .Where(x => x.Applies is true && isGroupCertain || x.Applies is not false && x.Element.Attribute("Include") is not null)
-                    .Select(x => new EvaluatedItem(x.Element, filePath)),
+                    .Select(x => new EvaluatedItem(x.Element, filePath, x.Applies is true && isGroupCertain)),
             ];
         }
 
@@ -541,11 +557,14 @@ public sealed partial class ProjectEvaluator(
 
     private sealed record EvaluatedItem(
         XElement Element,
-        string FilePath
+        string FilePath,
+        bool IsCertain
     );
 
     private sealed record PackageItem(
         PackageVersion? Version,
-        PackageDeclaration? Declaration
+        PackageDeclaration? Declaration,
+        IReadOnlyCollection<PackageDeclaration> AlternativeDeclarations,
+        bool IsCertain
     );
 }

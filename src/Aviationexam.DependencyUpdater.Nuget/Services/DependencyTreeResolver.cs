@@ -129,7 +129,7 @@ public sealed class DependencyTreeResolver(
                         continue;
                     }
 
-                    if (declaredPackage.Declaration is { } declaration)
+                    foreach (var declaration in declaredPackage.Declarations)
                     {
                         if (!reachedTargetFrameworks.TryGetValue(declaration, out var targetFrameworks))
                         {

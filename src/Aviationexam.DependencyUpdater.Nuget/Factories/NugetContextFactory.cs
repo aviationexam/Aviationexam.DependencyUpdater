@@ -77,8 +77,9 @@ public sealed class NugetContextFactory(
         IReadOnlyCollection<EvaluatedProject> projects
     ) => projects
         .SelectMany(x => x.Packages.Values
-            .Where(package => package is { IsReferenced: true, Declaration: not null })
-            .Select(package => (Declaration: package.Declaration!, x.Context.TargetFramework))
+            .Where(package => package.IsReferenced)
+            .SelectMany(package => package.Declarations)
+            .Select(declaration => (Declaration: declaration, x.Context.TargetFramework))
         )
         .GroupBy(x => x.Declaration, x => x.TargetFramework)
         .ToDictionary(

@@ -77,6 +77,35 @@ public sealed class NugetContextFactoryTests
         Assert.Equal(["A 2.0.0: any", "A 1.0.0: net10.0"], dependencies);
     }
 
+    [Theory]
+    [InlineData("HasTrailingSlash('shared')", "net10.0", "net10.0")]
+    [InlineData("'$(Configuration)' == 'Release'", "net10.0", "net10.0")]
+    [InlineData("'$(TargetFramework)' == 'net10.0'", "net10.0", "any")]
+    [InlineData("'$(TargetFramework)' == 'net8.0'", "net8.0", "net10.0")]
+    public void CreateContext_AlternativeDeclarations_UseTargetFrameworksOfPossibleOnes(string condition, string firstTargetFramework, string secondTargetFramework)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = $"""
+                <Project>
+                  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                  <Choose>
+                    <When Condition="{condition}"><ItemGroup><PackageVersion Include="A" Version="1.0.0" /></ItemGroup></When>
+                    <Otherwise><ItemGroup><PackageVersion Include="A" Version="2.0.0" /></ItemGroup></Otherwise>
+                  </Choose>
+                </Project>
+                """,
+            ["App.csproj"] = Project("net10.0", """<PackageReference Include="A" />"""),
+        };
+
+        // Act
+        var dependencies = GetDependencies(fileSystem);
+
+        // Assert
+        Assert.Equal([$"A 1.0.0: {firstTargetFramework}", $"A 2.0.0: {secondTargetFramework}"], dependencies);
+    }
+
     [Fact]
     public void CreateContext_VersionFromProperty_IsSkipped()
     {
