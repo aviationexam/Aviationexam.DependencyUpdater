@@ -33,8 +33,6 @@ jobs:
           echo "VersionSourceDistance: ${{ steps.gitversion.outputs.versionSourceDistance }}"
       - name: Restore with .Net
         run: dotnet restore --nologo
-      - name: Build with .Net
-        run: dotnet build --configuration Release --no-restore --nologo "-p:Version=${{ steps.gitversion.outputs.fullSemVer }}"
       - name: Pack with .Net
         run: dotnet pack src/Aviationexam.DependencyUpdater/Aviationexam.DependencyUpdater.csproj --nologo --no-restore --configuration Release --output nuget-packages -p:PackageVersion=${{ steps.gitversion.outputs.fullSemVer }} -p:AotBuild=false
       - uses: actions/upload-artifact@v7
