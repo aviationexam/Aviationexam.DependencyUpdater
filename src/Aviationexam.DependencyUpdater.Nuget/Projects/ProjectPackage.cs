@@ -9,7 +9,7 @@ namespace Aviationexam.DependencyUpdater.Nuget.Projects;
 /// </summary>
 /// <param name="Name">The package name</param>
 /// <param name="Version">The declared version</param>
-/// <param name="Declaration">The element that sets the version, or null when the updater cannot change it</param>
+/// <param name="Declaration">Identifies the version attribute when known. Only declarations discovered by the update parsers are editable.</param>
 /// <param name="IsReferenced">False for a central version that only pins a transitive dependency</param>
 public sealed record ProjectPackage(
     string Name,

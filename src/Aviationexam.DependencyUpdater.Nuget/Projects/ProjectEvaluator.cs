@@ -160,6 +160,16 @@ public sealed partial class ProjectEvaluator(
         {
             if (packageItem.Version is not null && items.TryGetValue(updatedName, out var possibleItems))
             {
+                if (!item.IsCertain)
+                {
+                    if (packageItem.HasVersionOverride || possibleItems.Any(x => !x.HasVersionOverride))
+                    {
+                        items[updatedName] = [.. possibleItems, packageItem];
+                    }
+
+                    continue;
+                }
+
                 items[updatedName] =
                 [
                     .. possibleItems.Select(x => x.HasVersionOverride && !packageItem.HasVersionOverride
@@ -317,6 +327,7 @@ public sealed partial class ProjectEvaluator(
                 switch (element.Name.LocalName)
                 {
                     case "PropertyGroup" when AppliesToPackages(element, filePath) is var groupApplies and not false:
+                        var groupIsUsed = EvaluateCondition(element, filePath, properties) is true;
                         foreach (var property in element.Elements())
                         {
                             if (
@@ -327,7 +338,7 @@ public sealed partial class ProjectEvaluator(
                                 SetProperty(
                                     property,
                                     filePath,
-                                    isUsed: EvaluateCondition(element, filePath, properties) is true && EvaluateCondition(property, filePath, properties) is true,
+                                    isUsed: groupIsUsed && EvaluateCondition(property, filePath, properties) is true,
                                     isCertain,
                                     canDiffer: !isCertain || groupApplies is null || propertyApplies is null
                                 );
@@ -421,7 +432,8 @@ public sealed partial class ProjectEvaluator(
             [
                 .. elements
                     .Select(x => (Element: x, Applies: AppliesToPackages(x, filePath)))
-                    .Where(x => x.Applies is true && isGroupCertain || x.Applies is not false && x.Element.Attribute("Include") is not null)
+                    .Where(x => x.Applies is true && isGroupCertain ||
+                        x.Applies is not false && (x.Element.Attribute("Include") is not null || x.Element.Attribute("Update") is not null))
                     .Select(x => new EvaluatedItem(x.Element, filePath, x.Applies is true && isGroupCertain)),
             ];
         }
@@ -478,7 +490,8 @@ public sealed partial class ProjectEvaluator(
         var result = MsBuildExpression.EvaluateCondition(
             ExpandFileSearches(condition, filePath, properties),
             properties,
-            path => GetRepositoryPath(path, Path.GetDirectoryName(filePath)!) is { } repositoryPath && fileSystem.Exists(GetFullPath(repositoryPath))
+            path => GetRepositoryPath(path, Path.GetDirectoryName(filePath)!) is { } repositoryPath
+                    && (fileSystem.Exists(GetFullPath(repositoryPath)) || fileSystem.DirectoryExists(GetFullPath(repositoryPath)))
         );
 
         if (result is null)

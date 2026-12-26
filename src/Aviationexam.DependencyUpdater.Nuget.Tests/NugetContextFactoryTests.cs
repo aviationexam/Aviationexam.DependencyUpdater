@@ -18,6 +18,25 @@ namespace Aviationexam.DependencyUpdater.Nuget.Tests;
 public sealed class NugetContextFactoryTests
 {
     [Fact]
+    public void CreateContext_ExistingDirectory_KeepsConditionalReference()
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
+            ["legacy/shared/data.txt"] = "",
+            ["legacy/App.csproj"] = Project(Net80, """<PackageReference Include="A" Condition="Exists('$(MSBuildProjectDirectory)/shared')" />"""),
+            ["modern/App.csproj"] = Project(Net100, """<PackageReference Include="A" />"""),
+        };
+
+        // Act
+        var dependency = Assert.Single(GetDependencies(fileSystem));
+
+        // Assert
+        Assert.Equal([new NugetTargetFramework(Net100), new NugetTargetFramework(Net80)], dependency.TargetFrameworks);
+    }
+
+    [Fact]
     public void CreateContext_CentralVersions_UseTargetFrameworksOfTheirOwnProjects()
     {
         // Arrange
@@ -159,6 +178,31 @@ public sealed class NugetContextFactoryTests
             ],
             dependencies
         );
+    }
+
+    [Fact]
+    public void CreateContext_CombinedGroupAndItemConditions_UsesEvaluatedFramework()
+    {
+        const string groupCondition = "'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net10.0'";
+        const string itemCondition = "'$(TargetFramework)' == 'net10.0'";
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = $"""
+                <Project>
+                  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                  <ItemGroup Condition="{groupCondition}">
+                    <PackageVersion Include="A" Version="1.0.0" Condition="{itemCondition}" />
+                  </ItemGroup>
+                </Project>
+                """,
+            ["App.csproj"] = Project("net8.0;net10.0", """<PackageReference Include="A" />"""),
+        };
+
+        var dependency = Assert.Single(GetDependencies(fileSystem));
+
+        Assert.Equal(new NugetPackageVersion("A", "1.0.0"), dependency.NugetPackage);
+        Assert.Equal([new NugetTargetFramework(Net100)], dependency.TargetFrameworks);
+        Assert.Equal([itemCondition, groupCondition], dependency.DeclarationConditions);
     }
 
     [Fact]

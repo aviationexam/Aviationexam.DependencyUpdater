@@ -13,48 +13,29 @@ public partial class ConditionalTargetFrameworkResolver(
 {
     private static readonly string[] AllowListKeywords = ["TargetFramework"];
 
-    [GeneratedRegex(@"\'?\$\(TargetFramework\)\'?\s*==\s*\'(?<tfm>[^\']+)\'", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    [GeneratedRegex(@"^\s*\'?\$\(TargetFramework\)\'?\s*==\s*\'(?<tfm>[^\']+)\'\s*$", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
     private static partial Regex TargetFrameworkConditionRegex();
 
     public string? Resolve(IReadOnlyList<string> conditions, string? packageName)
     {
-        var resolvedConditions = new List<(string Condition, string TargetFramework)>();
-        foreach (var condition in FilterConditionsByAllowList(conditions, packageName))
-        {
-            if (TryExtractTargetFramework(condition, out var targetFramework))
-            {
-                resolvedConditions.Add((condition, targetFramework));
-            }
-            else if (logger.IsEnabled(LogLevel.Warning))
-            {
-                logger.LogWarning(
-                    "Unable to parse condition '{Condition}' for package {PackageName}",
-                    condition,
-                    packageName
-                );
-            }
-        }
-
-        if (resolvedConditions.Count == 0)
+        if (FilterConditionsByAllowList(conditions, packageName).AsValueEnumerable().ToList() is not [var resolvedCondition])
         {
             return null;
         }
 
-        if (resolvedConditions.Count > 1)
+        if (!TryExtractTargetFramework(resolvedCondition, out var conditionalTargetFramework))
         {
-            var conditionDescriptions = resolvedConditions
-                .AsValueEnumerable()
-                .Select(c => $"'{c.Condition}' -> '{c.TargetFramework}'")
-                .JoinToString(", ");
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "Unable to parse condition '{Condition}' for package {PackageName}",
+                    resolvedCondition,
+                    packageName
+                );
+            }
 
-            throw new InvalidOperationException(
-                $"Multiple target framework conditions found for package '{packageName}': " +
-                $"[{conditionDescriptions}]. " +
-                "Expected at most one condition after filtering."
-            );
+            return null;
         }
-
-        var (resolvedCondition, conditionalTargetFramework) = resolvedConditions[0];
 
         if (logger.IsEnabled(LogLevel.Debug))
         {

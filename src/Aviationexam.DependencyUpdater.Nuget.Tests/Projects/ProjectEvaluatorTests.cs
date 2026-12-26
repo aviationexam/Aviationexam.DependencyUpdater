@@ -101,7 +101,7 @@ public sealed class ProjectEvaluatorTests
     }
 
     [Fact]
-    public void Evaluate_UpdatedCentralVersion_IsEditableForMatchingFramework()
+    public void Evaluate_UpdatedCentralVersion_SelectsMatchingFramework()
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
@@ -203,11 +203,11 @@ public sealed class ProjectEvaluatorTests
         { """<PackageReference Update="A" Version="2.0.0" />""", [] },
         { """<PackageReference Include="A" /><PackageReference Update="A" VersionOverride="2.0.0" />""", [new(Net100, A2)] },
         { """<PackageReference Include="A" VersionOverride="2.0.0" /><PackageReference Update="A" Version="1.0.0" />""", [new(Net100, A2)] },
-        { """<PackageReference Include="A"><VersionOverride>2.0.0</VersionOverride></PackageReference>""", [new(Net100, A2, IsEditable: false)] },
+        { """<PackageReference Include="A"><VersionOverride>2.0.0</VersionOverride></PackageReference>""", [new(Net100, A2, HasDeclaration: false)] },
         { """<GlobalPackageReference Include="A" Version="1.0.0" />""", [new(Net100, A1)] },
         { """<PackageReference Include="A" Version="1.0.0" Condition="Unsupported('x')" />""", [new(Net100, A1)] },
         { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" Condition="Unsupported('x')" />""", [new(Net100, A1)] },
-        { """<PackageReference Include="A"><Version>1.0.0</Version><Version Condition="'$(TargetFramework)' == 'net8.0'">2.0.0</Version></PackageReference>""", [new(Net100, A1, IsEditable: false)] },
+        { """<PackageReference Include="A"><Version>1.0.0</Version><Version Condition="'$(TargetFramework)' == 'net8.0'">2.0.0</Version></PackageReference>""", [new(Net100, A1, HasDeclaration: false)] },
     };
 
     [Theory]
@@ -483,6 +483,114 @@ public sealed class ProjectEvaluatorTests
         Assert.Equal([new(Net100, A1), new(Net100, B1)], packages);
     }
 
+    public static TheoryData<string, string, Package[]> UncertainUpdatesData() => new()
+    {
+        { """<PackageReference Include="A" Version="1.0.0" />""", """<PackageReference Update="A" Version="2.0.0" />""", [A1, A2] },
+        { """<PackageReference Include="A" VersionOverride="1.0.0" />""", """<PackageReference Update="A" Version="2.0.0" />""", [A1] },
+        { """<PackageReference Include="A" Version="1.0.0" />""", """<PackageReference Update="A" VersionOverride="2.0.0" />""", [A1, A2] },
+    };
+
+    [Theory]
+    [MemberData(nameof(UncertainUpdatesData))]
+    public void Evaluate_UncertainUpdate_KeepsPossibleVersions(string initial, string update, Package[] expected)
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.targets"] = """<Project><Import Project="Shared.targets" Condition="'$(Configuration)' == 'Release'" /></Project>""",
+            ["Shared.targets"] = $"<Project><ItemGroup>{update}</ItemGroup></Project>",
+            [ProjectPath] = Project("net10.0", initial),
+        };
+
+        Assert.Equal(expected, EvaluatePossiblePackages(fileSystem));
+    }
+
+    [Fact]
+    public void Evaluate_ConfigurationDependentUpdate_KeepsBothVersions()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = Project("net10.0", """
+                <PackageReference Include="A" Version="1.0.0" />
+                <PackageReference Update="A" Version="2.0.0" Condition="'$(Configuration)' == 'Release'" />
+                """),
+        };
+
+        Assert.Equal([A1, A2], EvaluatePossiblePackages(fileSystem));
+    }
+
+    [Fact]
+    public void Evaluate_UncertainVersionOverride_ResistsLaterVersionUpdate()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = Project("net10.0", """
+                <PackageReference Include="A" Version="1.0.0" />
+                <PackageReference Update="A" VersionOverride="2.0.0" Condition="'$(Configuration)' == 'Release'" />
+                <PackageReference Update="A" Version="10.0.0" />
+                """),
+        };
+
+        Assert.Equal([A10, A2], EvaluatePossiblePackages(fileSystem));
+    }
+
+    [Fact]
+    public void Evaluate_UncertainCentralUpdate_KeepsBothVersions()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions("""
+                <PackageVersion Include="A" Version="1.0.0" />
+                <PackageVersion Update="A" Version="2.0.0" Condition="'$(Configuration)' == 'Release'" />
+                """),
+            [ProjectPath] = Project("net10.0", """<PackageReference Include="A" />"""),
+        };
+
+        Assert.Equal([A1, A2], EvaluatePossiblePackages(fileSystem));
+    }
+
+    [Theory]
+    [InlineData("""<PackageReference Update="A" Version="10.0.0" />""", 10)]
+    [InlineData("""<PackageReference Remove="A" /><PackageReference Include="A" Version="10.0.0" />""", 10)]
+    public void Evaluate_AfterUncertainUpdate_CertainOperationsReplaceAlternatives(string subsequent, int expectedMajor)
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = Project("net10.0", $"""
+                <PackageReference Include="A" Version="1.0.0" />
+                <PackageReference Update="A" Version="2.0.0" Condition="'$(Configuration)' == 'Release'" />
+                {subsequent}
+                """),
+        };
+
+        Assert.Equal([Package("A", expectedMajor, 0, 0)], EvaluatePossiblePackages(fileSystem));
+    }
+
+    private static IEnumerable<Package> EvaluatePossiblePackages(InMemoryFileSystem fileSystem)
+    {
+        var evaluator = new ProjectEvaluator(fileSystem, NullLogger<ProjectEvaluator>.Instance, InMemoryFileSystem.RepositoryPath);
+        var project = Assert.Single(evaluator.Evaluate(ProjectPath, []));
+        return Assert.Single(project.Packages.Values).PossiblePackages.Select(x => new Package(x.Name, x.Version));
+    }
+
+    [Fact]
+    public void Evaluate_PropertyGroupCondition_IsEvaluatedBeforeProperties()
+    {
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = """
+                <Project>
+                  <PropertyGroup Condition="'$(First)' == ''">
+                    <First>set</First>
+                    <TargetFramework>net10.0</TargetFramework>
+                  </PropertyGroup>
+                  <ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup>
+                </Project>
+                """,
+        };
+
+        Assert.Equal([new(Net100, A1)], Evaluate(fileSystem));
+    }
+
     internal static string Project(
         string targetFrameworks,
         string items
@@ -499,13 +607,13 @@ public sealed class ProjectEvaluatorTests
             x.Context.TargetFramework,
             new Package(package.Name, package.Version),
             package.IsReferenced,
-            IsEditable: package.Declaration is not null
+            HasDeclaration: package.Declaration is not null
         )));
 
     public sealed record EvaluatedPackage(
         string TargetFramework,
         Package Package,
         bool IsReferenced = true,
-        bool IsEditable = true
+        bool HasDeclaration = true
     );
 }

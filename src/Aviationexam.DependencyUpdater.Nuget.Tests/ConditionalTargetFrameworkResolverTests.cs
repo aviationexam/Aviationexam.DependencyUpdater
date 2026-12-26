@@ -1,7 +1,6 @@
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
-using System;
 using Xunit;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Tests;
@@ -176,7 +175,7 @@ public class ConditionalTargetFrameworkResolverTests
     }
 
     [Fact]
-    public void Resolve_MultipleTargetFrameworkConditions_ThrowsInvalidOperationException()
+    public void Resolve_MultipleTargetFrameworkConditions_ReturnsNull()
     {
         // Arrange
         var resolver = CreateResolver();
@@ -187,13 +186,15 @@ public class ConditionalTargetFrameworkResolverTests
         ];
 
         // Act & Assert
-        var exception = Assert.Throws<InvalidOperationException>(
-            () => resolver.Resolve(conditions, "TestPackage")
-        );
-        Assert.Contains("Multiple target framework conditions found", exception.Message);
-        Assert.Contains("TestPackage", exception.Message);
-        Assert.Contains("net9.0", exception.Message);
-        Assert.Contains("net8.0", exception.Message);
+        Assert.Null(resolver.Resolve(conditions, "TestPackage"));
+    }
+
+    [Theory]
+    [InlineData("'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net10.0'")]
+    [InlineData("'$(TargetFramework)' == 'net8.0' Or '$(Configuration)' == 'Release'")]
+    public void Resolve_CompoundCondition_DoesNotGuessFramework(string condition)
+    {
+        Assert.Null(CreateResolver().Resolve([condition], "TestPackage"));
     }
 
     [Fact]
