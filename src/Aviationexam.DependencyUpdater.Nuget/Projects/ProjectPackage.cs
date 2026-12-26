@@ -1,5 +1,6 @@
 using Aviationexam.DependencyUpdater.Common;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Projects;
 
@@ -18,12 +19,14 @@ public sealed record ProjectPackage(
 )
 {
     /// <summary>
-    /// Elements that can set the version instead of <see cref="Declaration"/>, because it is unknown which of them applies.
+    /// Versions the project can use instead of this one, because it is unknown which of them applies.
     /// </summary>
-    public IReadOnlyCollection<PackageDeclaration> AlternativeDeclarations { get; init; } = [];
+    public IReadOnlyList<ProjectPackage> Alternatives { get; init; } = [];
+
+    public IEnumerable<ProjectPackage> PossiblePackages => [this, .. Alternatives];
 
     /// <summary>
     /// All elements that can set the version.
     /// </summary>
-    public IEnumerable<PackageDeclaration> Declarations => Declaration is null ? AlternativeDeclarations : [Declaration, .. AlternativeDeclarations];
+    public IEnumerable<PackageDeclaration> Declarations => PossiblePackages.Select(x => x.Declaration).OfType<PackageDeclaration>();
 }

@@ -28,6 +28,7 @@ public sealed partial class ProjectEvaluator(
 )
 {
     private const string TargetFrameworkProperty = "TargetFramework";
+    private const string ConfigurationReference = "$(Configuration)";
 
     private readonly string _repositoryPath = Path.GetFullPath(repositoryPath);
     private readonly Dictionary<string, XDocument> _documents = [];
@@ -70,8 +71,8 @@ public sealed partial class ProjectEvaluator(
     {
         var (properties, items) = EvaluateElements(context.ProjectPath, context.TargetFramework);
 
-        var references = new Dictionary<string, PackageItem>(StringComparer.OrdinalIgnoreCase);
-        var centralVersions = new Dictionary<string, PackageItem>(StringComparer.OrdinalIgnoreCase);
+        var references = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
+        var centralVersions = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var item in items)
         {
@@ -95,37 +96,42 @@ public sealed partial class ProjectEvaluator(
 
         var packages = new Dictionary<string, ProjectPackage>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (name, reference) in references)
+        foreach (var (name, possibleReferences) in references)
         {
-            var versionItem = reference.Version is null ? centralVersions.GetValueOrDefault(name) : reference;
-            if (versionItem?.Version is { } version)
-            {
-                packages[name] = new ProjectPackage(name, version, versionItem.Declaration, IsReferenced: true)
-                {
-                    AlternativeDeclarations = [.. reference.AlternativeDeclarations.Union(versionItem.AlternativeDeclarations)],
-                };
-            }
+            AddPackage(possibleReferences
+                .SelectMany(reference => reference.Version is null ? centralVersions.GetValueOrDefault(name, []) : [reference])
+                .Where(x => x.Version is not null)
+                .Select(x => new ProjectPackage(name, x.Version!, x.Declaration, IsReferenced: true))
+            );
         }
 
         if (IsTrue(properties, "CentralPackageTransitivePinningEnabled"))
         {
-            foreach (var (name, centralVersion) in centralVersions)
+            foreach (var (name, possibleVersions) in centralVersions)
             {
-                if (centralVersion.Version is { } version)
-                {
-                    packages.TryAdd(name, new ProjectPackage(name, version, centralVersion.Declaration, IsReferenced: false)
-                    {
-                        AlternativeDeclarations = centralVersion.AlternativeDeclarations,
-                    });
-                }
+                AddPackage(possibleVersions
+                    .Where(x => x.Version is not null)
+                    .Select(x => new ProjectPackage(name, x.Version!, x.Declaration, IsReferenced: false))
+                );
             }
         }
 
         return new EvaluatedProject(context, packages);
+
+        void AddPackage(IEnumerable<ProjectPackage> possiblePackages)
+        {
+            if (possiblePackages.Distinct().ToList() is [var package, .. var alternatives])
+            {
+                packages.TryAdd(package.Name, package with { Alternatives = alternatives });
+            }
+        }
     }
 
+    /// <param name="items">The items of each package that can apply. Only the last one can be certain.</param>
+    /// <param name="item">The item to apply</param>
+    /// <param name="properties">The property values</param>
     private void ApplyPackageItem(
-        Dictionary<string, PackageItem> items,
+        Dictionary<string, IReadOnlyList<PackageItem>> items,
         EvaluatedItem item,
         IReadOnlyDictionary<string, string> properties
     )
@@ -135,28 +141,28 @@ public sealed partial class ProjectEvaluator(
 
         foreach (var includedName in GetItemNames(item, "Include", properties))
         {
-            var declaration = versionOverride is null && item.Element.Attribute("Version") is not null ? _declarations[item.Element] : null;
+            var possibleItems = items.GetValueOrDefault(includedName, []);
 
-            if (!items.TryGetValue(includedName, out var package))
+            // NuGet uses the first item when a package is included twice, so a later one matters only when the earlier ones may not apply
+            if (!possibleItems.Any(x => x.IsCertain))
             {
-                items.Add(includedName, new PackageItem(version, declaration, AlternativeDeclarations: [], item.IsCertain));
-            }
-            // NuGet uses the first item when a package is included twice, so a later one matters only when the first one may not apply
-            else if (!package.IsCertain)
-            {
-                items[includedName] = package with
-                {
-                    AlternativeDeclarations = declaration is null ? package.AlternativeDeclarations : [.. package.AlternativeDeclarations, declaration],
-                    IsCertain = item.IsCertain,
-                };
+                items[includedName] =
+                [
+                    .. possibleItems,
+                    new PackageItem(
+                        version,
+                        versionOverride is null && item.Element.Attribute("Version") is not null ? _declarations[item.Element] : null,
+                        item.IsCertain
+                    ),
+                ];
             }
         }
 
         foreach (var updatedName in GetItemNames(item, "Update", properties))
         {
-            if (version is not null && items.TryGetValue(updatedName, out var package))
+            if (version is not null && items.TryGetValue(updatedName, out var possibleItems))
             {
-                items[updatedName] = package with { Version = version, Declaration = null, AlternativeDeclarations = [] };
+                items[updatedName] = [.. possibleItems.Select(x => x with { Version = version, Declaration = null })];
             }
         }
 
@@ -254,6 +260,8 @@ public sealed partial class ProjectEvaluator(
             properties[TargetFrameworkProperty] = targetFramework;
         }
 
+        // Properties that can have another value in MSBuild
+        var uncertainProperties = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var projectDirectory = Path.GetDirectoryName(projectPath) ?? string.Empty;
         var itemGroups = new List<(XElement ItemGroup, string FilePath, bool IsCertain)>();
         var visitedFiles = new HashSet<string>();
@@ -305,20 +313,21 @@ public sealed partial class ProjectEvaluator(
 
                 switch (element.Name.LocalName)
                 {
-                    case "PropertyGroup" when AppliesToProperties(element, filePath):
-                        foreach (var property in element.Elements().Where(x => AppliesToProperties(x, filePath)))
+                    case "PropertyGroup" when AppliesToPackages(element, filePath) is var groupApplies and not false:
+                        foreach (var property in element.Elements())
                         {
-                            if (targetFramework is null || !string.Equals(property.Name.LocalName, TargetFrameworkProperty, StringComparison.OrdinalIgnoreCase))
+                            if (
+                                (targetFramework is null || !string.Equals(property.Name.LocalName, TargetFrameworkProperty, StringComparison.OrdinalIgnoreCase))
+                                && AppliesToPackages(property, filePath) is var propertyApplies and not false
+                            )
                             {
-                                var value = Expand(property.Value.Trim(), filePath, properties);
-                                if (isCertain)
-                                {
-                                    properties[property.Name.LocalName] = value;
-                                }
-                                else
-                                {
-                                    properties.TryAdd(property.Name.LocalName, value);
-                                }
+                                SetProperty(
+                                    property,
+                                    filePath,
+                                    isUsed: EvaluateCondition(element, filePath, properties) is true && EvaluateCondition(property, filePath, properties) is true,
+                                    isCertain,
+                                    canDiffer: !isCertain || groupApplies is null || propertyApplies is null
+                                );
                             }
                         }
 
@@ -326,17 +335,17 @@ public sealed partial class ProjectEvaluator(
                     case "ItemGroup":
                         itemGroups.Add((element, filePath, isCertain));
                         break;
-                    case "ImportGroup" when EvaluateItemCondition(element, filePath, properties) is var applies and not false:
+                    case "ImportGroup" when AppliesToPackages(element, filePath) is var applies and not false:
                         EvaluateContainer(element, filePath, isCertain && applies is true);
                         break;
-                    case "Import" when element.Attribute("Sdk") is null && EvaluateItemCondition(element, filePath, properties) is var applies and not false:
+                    case "Import" when element.Attribute("Sdk") is null && AppliesToPackages(element, filePath) is var applies and not false:
                         EvaluateFile(ResolveImport(element, filePath), isCertain && applies is true);
                         break;
                     case "Choose":
                         var isBranchCertain = isCertain;
                         foreach (var branch in element.Elements())
                         {
-                            var branchApplies = EvaluateItemCondition(branch, filePath, properties);
+                            var branchApplies = AppliesToPackages(branch, filePath);
                             if (branchApplies is false)
                             {
                                 continue;
@@ -357,7 +366,39 @@ public sealed partial class ProjectEvaluator(
             }
         }
 
-        bool AppliesToProperties(XElement element, string filePath) => EvaluateCondition(element, filePath, properties) is true;
+        void SetProperty(XElement property, string filePath, bool isUsed, bool isCertain, bool canDiffer)
+        {
+            var name = property.Name.LocalName;
+            var value = Expand(property.Value.Trim(), filePath, properties);
+            var hasSameValue = properties.TryGetValue(name, out var currentValue) && currentValue == value;
+
+            if (canDiffer && !hasSameValue || DependsOnUncertainProperty(property.Value) || property.Value.Contains(ConfigurationReference, StringComparison.OrdinalIgnoreCase))
+            {
+                uncertainProperties.Add(name);
+            }
+            else if (!canDiffer)
+            {
+                uncertainProperties.Remove(name);
+            }
+
+            if (isUsed && isCertain)
+            {
+                properties[name] = value;
+            }
+            else if (isUsed)
+            {
+                properties.TryAdd(name, value);
+            }
+        }
+
+        // The result is null when it is unknown, or when it depends on the configuration
+        bool? AppliesToPackages(XElement element, string filePath) => element.GetCondition() is { } condition && DependsOnUncertainProperty(condition)
+            ? null
+            : EvaluateItemCondition(element, filePath, properties);
+
+        bool DependsOnUncertainProperty(string expression) => uncertainProperties.Any(x =>
+            expression.Contains($"$({x})", StringComparison.OrdinalIgnoreCase) || expression.Contains($"$({x}.", StringComparison.OrdinalIgnoreCase)
+        );
 
         // An unsupported condition keeps the package: an extra package blocks an update, a missing one lets a wrong update through
         IEnumerable<EvaluatedItem> GetItems(XElement itemGroup, string filePath, bool isCertain)
@@ -365,7 +406,7 @@ public sealed partial class ProjectEvaluator(
             SetCurrentFile(properties, filePath);
 
             var elements = itemGroup.Elements().Where(IsSupportedItem).ToList();
-            var groupApplies = elements.Count == 0 ? false : EvaluateItemCondition(itemGroup, filePath, properties);
+            var groupApplies = elements.Count == 0 ? false : AppliesToPackages(itemGroup, filePath);
             if (groupApplies is false)
             {
                 return [];
@@ -376,7 +417,7 @@ public sealed partial class ProjectEvaluator(
             return
             [
                 .. elements
-                    .Select(x => (Element: x, Applies: EvaluateItemCondition(x, filePath, properties)))
+                    .Select(x => (Element: x, Applies: AppliesToPackages(x, filePath)))
                     .Where(x => x.Applies is true && isGroupCertain || x.Applies is not false && x.Element.Attribute("Include") is not null)
                     .Select(x => new EvaluatedItem(x.Element, filePath, x.Applies is true && isGroupCertain)),
             ];
@@ -411,7 +452,7 @@ public sealed partial class ProjectEvaluator(
     {
         var result = EvaluateCondition(element, filePath, properties);
 
-        if (element.GetCondition()?.Contains("$(Configuration)", StringComparison.OrdinalIgnoreCase) is not true)
+        if (element.GetCondition()?.Contains(ConfigurationReference, StringComparison.OrdinalIgnoreCase) is not true)
         {
             return result;
         }
@@ -564,7 +605,6 @@ public sealed partial class ProjectEvaluator(
     private sealed record PackageItem(
         PackageVersion? Version,
         PackageDeclaration? Declaration,
-        IReadOnlyCollection<PackageDeclaration> AlternativeDeclarations,
         bool IsCertain
     );
 }

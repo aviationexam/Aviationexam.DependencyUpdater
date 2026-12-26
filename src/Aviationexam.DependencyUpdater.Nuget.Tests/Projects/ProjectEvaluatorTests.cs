@@ -400,6 +400,29 @@ public sealed class ProjectEvaluatorTests
         Assert.Equal(["net10.0: A 1.0.0"], packages);
     }
 
+    [Theory]
+    [InlineData("<Choose><When Condition=\"HasTrailingSlash('shared')\"><PropertyGroup><UseA>false</UseA></PropertyGroup></When><Otherwise><PropertyGroup><UseA>true</UseA></PropertyGroup></Otherwise></Choose>", true)]
+    [InlineData("<PropertyGroup><UseA>false</UseA></PropertyGroup><PropertyGroup Condition=\"HasTrailingSlash('shared')\"><UseA>true</UseA></PropertyGroup>", true)]
+    [InlineData("<PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><UseA>true</UseA></PropertyGroup>", true)]
+    [InlineData("<PropertyGroup><UseA Condition=\"HasTrailingSlash('shared')\">true</UseA><UseB>$(UseA)</UseB><UseA>$(UseB)</UseA></PropertyGroup>", true)]
+    [InlineData("<PropertyGroup><UseA Condition=\"HasTrailingSlash('shared')\">true</UseA><UseA>false</UseA></PropertyGroup>", false)]
+    [InlineData("<PropertyGroup><UseA>false</UseA><UseA Condition=\"HasTrailingSlash('shared')\">false</UseA></PropertyGroup>", false)]
+    public void Evaluate_PropertyThatMayDiffer_KeepsPackagesThatDependOnIt(string properties, bool isKept)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = $"<Project>{properties}</Project>",
+            [ProjectPath] = Project("net10.0", """<PackageReference Include="A" Version="1.0.0" Condition="'$(UseA)' == 'true'" />"""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(isKept ? ["net10.0: A 1.0.0"] : [], packages);
+    }
+
     [Fact]
     public void Evaluate_ChooseWithUnsupportedCondition_KeepsPackagesOfPossibleBranches()
     {

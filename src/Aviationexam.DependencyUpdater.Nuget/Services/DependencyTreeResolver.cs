@@ -84,6 +84,7 @@ public sealed class DependencyTreeResolver(
         var level = context.Projects
             .SelectMany(project => project.Packages.Values
                 .Where(x => x.IsReferenced)
+                .SelectMany(x => x.PossiblePackages)
                 .Select(x => new TreeNode(project, new Package(x.Name, x.Version)))
             )
             .ToHashSet();
@@ -140,7 +141,7 @@ public sealed class DependencyTreeResolver(
                         targetFrameworks.Add(targetFramework);
                     }
 
-                    nextLevel.Add(new TreeNode(project, new Package(declaredPackage.Name, declaredPackage.Version)));
+                    nextLevel.UnionWith(declaredPackage.PossiblePackages.Select(x => new TreeNode(project, new Package(x.Name, x.Version))));
                 }
             }
 
