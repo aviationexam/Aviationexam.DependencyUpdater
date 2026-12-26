@@ -274,20 +274,6 @@ public sealed class PackageUpdater(
         description ??= commitMessage;
 
         if (
-            description is not null
-            && pullRequestId is not null
-        )
-        {
-            // Just update PR title and description if already exists
-            await repositoryClient.UpdatePullRequestAsync(
-                pullRequestId: pullRequestId,
-                title: title,
-                description: description,
-                cancellationToken
-            );
-        }
-
-        if (
             commitMessage is not null
             && gitWorkspace.HasUncommitedChanges()
         )
@@ -314,8 +300,8 @@ public sealed class PackageUpdater(
         var pushed = gitWorkspace.Push(sourceBranchName: repositoryConfig.SourceBranchName);
 
         if (
-            pushed
-            && description is not null
+            description is not null
+            && (pushed || pullRequestId is not null)
         )
         {
             return await CreateOrUpdatePullRequestAsync(
