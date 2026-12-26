@@ -7,6 +7,7 @@ using Aviationexam.DependencyUpdater.Nuget.Filtering;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Aviationexam.DependencyUpdater.Nuget.Parsers;
+using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Services;
 using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
 using Aviationexam.DependencyUpdater.Nuget.Writers;
@@ -314,6 +315,60 @@ public sealed class UpdateSelectionTests
     }
 
     [Fact]
+    public async Task ConditionalCentralTransitivePin_MustSupportEveryFrameworkThatReachesIt()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(NetStandard20, [])] },
+            { A15, [new DependencySet(NetStandard20, [])] },
+            { A2, [new DependencySet(Net100, [])] },
+            { C1, [new DependencySet(NetStandard20, [AtLeast(A1)])] },
+        };
+        var condition = $"'$(TargetFramework)' == '{Net100}' Or '$(TargetFramework)' == '{Net80}'";
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1, condition), CentralVersion(C1, condition)),
+            ["Project.csproj"] = Project($"{Net80};{Net100}", C1),
+        });
+
+        // Act
+        var candidates = await SelectCandidatesAsync(feed, ignoreEntries: [], context);
+
+        // Assert
+        var candidate = Assert.Single(candidates);
+        Assert.Equal(A15.Version, new PackageVersion(candidate.PossiblePackageVersion.PackageVersion));
+        Assert.Equal(
+            [new NugetTargetFramework(Net100), new NugetTargetFramework(Net80)],
+            candidate.NugetDependency.TargetFrameworks
+        );
+    }
+
+    [Fact]
+    public async Task ConditionalCentralTransitivePin_NotReached_PreservesFallbackFramework()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed { { C1, [] } };
+        var condition = $"'$(TargetFramework)' == '{Net100}' Or '$(TargetFramework)' == '{Net80}'";
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1, condition), CentralVersion(C1, condition)),
+            ["Project.csproj"] = Project($"{Net80};{Net100}", C1),
+        });
+        var resolver = new DependencyTreeResolver(feed, new TargetFrameworksResolver(), NullLogger<DependencyTreeResolver>.Instance);
+
+        // Act
+        var result = await resolver.ResolveTargetFrameworksAsync(
+            context, new Dictionary<NugetSource, NugetSourceRepository>(),
+            new CachingConfiguration { MaxCacheAge = null }, TestContext.Current.CancellationToken
+        );
+
+        // Assert
+        var pin = Assert.Single(result.Dependencies, x => x.NugetPackage.GetPackageName() == A1.Name);
+        Assert.Equal([NugetTargetFramework.Any], pin.TargetFrameworks);
+    }
+
+    [Fact]
     public async Task DependenciesOfOnePackageCannotBeRead_ChecksOtherPackages()
     {
         // Arrange
@@ -572,7 +627,7 @@ public sealed class UpdateSelectionTests
         {
             ["Directory.Packages.props"] = CentralVersions(CentralVersion(B3), CentralVersion(C1)),
             ["Root.csproj"] = Project(Net100, C1),
-            ["Nested/Directory.Packages.props"] = CentralVersions(import, CentralVersion(A1)),
+            ["Nested/Directory.Packages.props"] = CentralVersions(CentralVersion(A1)).Replace("<ItemGroup>", $"{import}<ItemGroup>", StringComparison.Ordinal),
             ["Nested/Nested.csproj"] = Project(Net80, A1),
         });
 
@@ -599,7 +654,15 @@ public sealed class UpdateSelectionTests
     private static string CentralVersion(Package package, string? condition = null) =>
         $"<PackageVersion Include=\"{package.Name}\" Version=\"{package.Version.GetSerializedVersion()}\" Condition=\"{condition}\" />";
 
-    private static string CentralVersions(params string[] versions) => $"<Project><ItemGroup>{string.Concat(versions)}</ItemGroup></Project>";
+    private static string CentralVersions(params string[] versions) => $"""
+        <Project>
+          <PropertyGroup>
+            <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+            <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+          </PropertyGroup>
+          <ItemGroup>{string.Concat(versions)}</ItemGroup>
+        </Project>
+        """;
 
     private static string Project(string targetFrameworks, params Package[] referencedPackages) => $"""
         <Project Sdk="Microsoft.NET.Sdk">
@@ -621,7 +684,9 @@ public sealed class UpdateSelectionTests
             new NugetConfigParser(fileSystem, NullLogger<NugetConfigParser>.Instance),
             new NugetDirectoryPackagesPropsParser(fileSystem, NullLogger<NugetDirectoryPackagesPropsParser>.Instance, conditionalTargetFrameworkResolver),
             new NugetCsprojParser(fileSystem, NullLogger<NugetCsprojParser>.Instance, conditionalTargetFrameworkResolver),
-            new DotnetToolsParser(fileSystem, NullLogger<DotnetToolsParser>.Instance)
+            new DotnetToolsParser(fileSystem, NullLogger<DotnetToolsParser>.Instance),
+            fileSystem,
+            NullLogger<ProjectEvaluator>.Instance
         ).CreateContext(
             new RepositoryConfig { RepositoryPath = InMemoryFileSystem.RepositoryPath },
             defaultTargetFrameworks: []

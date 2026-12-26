@@ -1,4 +1,5 @@
 using Aviationexam.DependencyUpdater.Common;
+using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Aviationexam.DependencyUpdater.Nuget.Parsers;
@@ -23,6 +24,27 @@ public sealed class PackageDeclarationTests
     private const string ProjectFile = "Project.csproj";
     private const string Net8Condition = "'$(TargetFramework)' == 'net8.0'";
     private const string Net10Condition = "'$(TargetFramework)' == 'net10.0'";
+
+    [Theory]
+    [InlineData(PropsFile, """<PackageVersion Include="A" Version="1.0.0" />""", """<PackageVersion Update="A" Version="2.0.0" />""")]
+    [InlineData(ProjectFile, """<PackageReference Include="A" Version="1.0.0" />""", """<PackageReference Update="A" Version="2.0.0" />""")]
+    [InlineData(ProjectFile, """<PackageReference Include="A" />""", """<PackageReference Update="A" VersionOverride="2.0.0" />""")]
+    [InlineData(ProjectFile, "", """<PackageReference Include="A" VersionOverride="2.0.0" />""")]
+    public async Task Update_VersionDeclaration_WritesOnlySelectedElementAsync(string fileName, string baseElement, string element)
+    {
+        // Arrange
+        var content = $"<Project><ItemGroup>{baseElement}{element}</ItemGroup></Project>";
+        var fileSystem = new InMemoryFileSystem { [fileName] = content };
+        var dependency = Parse(fileSystem, fileName).Last();
+
+        // Act
+        var result = await WriteAsync(fileSystem, dependency, Package("A", 2, 1, 0), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(Package("A", 2, 0, 0).Version, dependency.NugetPackage.GetVersion());
+        Assert.Equal(ESetVersion.VersionSet, result);
+        Assert.Equal(content.Replace("2.0.0", "2.1.0"), fileSystem[fileName]);
+    }
 
     [Theory]
     [InlineData(PropsFile, "'$(MSBuildProjectName)' != 'Legacy'", "'$(MSBuildProjectName)' == 'Legacy'")]
@@ -96,6 +118,25 @@ public sealed class PackageDeclarationTests
         Assert.Equal(branchContent, fileSystem[PropsFile]);
     }
 
+    [Theory]
+    [InlineData(PropsFile, """<PackageVersion Update="A" Version="2.0.0" />""", """<PackageVersion Include="A" Version="1.0.0" />""")]
+    [InlineData(ProjectFile, """<PackageReference Include="A" VersionOverride="2.0.0" />""", """<PackageReference Include="A" Version="1.0.0" />""")]
+    public async Task Update_DeclarationAttributesChangedOnBranch_ChangesNothingAsync(string fileName, string original, string replacement)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem { [fileName] = $"<Project><ItemGroup>{original}</ItemGroup></Project>" };
+        var dependency = Parse(fileSystem, fileName).Single();
+        var branchContent = $"<Project><ItemGroup>{replacement}</ItemGroup></Project>";
+        fileSystem[fileName] = branchContent;
+
+        // Act
+        var result = await WriteAsync(fileSystem, dependency, Package("A", 2, 1, 0), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(ESetVersion.VersionNotSet, result);
+        Assert.Equal(branchContent, fileSystem[fileName]);
+    }
+
     private static string Content(string fileName, string firstCondition, string firstVersion, string secondCondition, string secondVersion)
     {
         var element = fileName is PropsFile ? "PackageVersion" : "PackageReference";
@@ -120,7 +161,6 @@ public sealed class PackageDeclarationTests
             ? new NugetDirectoryPackagesPropsParser(fileSystem, NullLogger<NugetDirectoryPackagesPropsParser>.Instance, conditionResolver).Parse(
                 InMemoryFileSystem.RepositoryPath,
                 new NugetFile(fileName, ENugetFileType.DirectoryPackagesProps),
-                new Dictionary<string, IReadOnlyCollection<NugetTargetFramework>>(),
                 [new NugetTargetFramework("net8.0"), new NugetTargetFramework("net10.0")]
             )
             : new NugetCsprojParser(fileSystem, NullLogger<NugetCsprojParser>.Instance, conditionResolver).Parse(

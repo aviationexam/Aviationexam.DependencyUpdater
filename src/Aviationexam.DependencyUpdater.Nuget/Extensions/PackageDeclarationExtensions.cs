@@ -20,7 +20,7 @@ public static class PackageDeclarationExtensions
 
         foreach (var element in document.Descendants().Where(x => x.Name.LocalName == elementName))
         {
-            if (element.Attribute("Include")?.Value is not { Length: > 0 } packageName)
+            if ((element.Attribute("Include") ?? element.Attribute("Update"))?.Value is not { Length: > 0 } packageName)
             {
                 continue;
             }
@@ -32,9 +32,17 @@ public static class PackageDeclarationExtensions
         }
     }
 
+    internal static XAttribute? GetVersionAttribute(this XElement element) =>
+        element.Name.LocalName == "PackageReference" && element.Attribute("VersionOverride") is { } versionOverride
+            ? versionOverride
+            : element.Attribute("Version");
+
+    internal static (bool IsUpdate, bool IsVersionOverride) GetDeclarationAttributes(this XElement element) =>
+        (element.Attribute("Update") is not null, element.GetVersionAttribute()?.Name.LocalName == "VersionOverride");
+
     /// <summary>
     /// Finds the version of the declaration the dependency was parsed from.
-    /// When a branch has the declarations in a different order, the only one with the same conditions is used.
+    /// When declarations move on a branch, only a unique match on attributes and conditions is safe.
     /// </summary>
     public static XAttribute? FindVersionAttribute(
         this XDocument document,
@@ -44,12 +52,13 @@ public static class PackageDeclarationExtensions
     {
         var declarations = document.GetPackageDeclarations(elementName)
             .Where(x => string.Equals(x.PackageName, dependency.NugetPackage.GetPackageName(), StringComparison.OrdinalIgnoreCase))
+            .Where(x => dependency.DeclarationAttributes is not { } attributes || x.Element.GetDeclarationAttributes() == attributes)
             .Where(x => dependency.DeclarationConditions is not { } conditions || x.Element.GetConditionsIncludingParents().SequenceEqual(conditions))
             .ToList();
 
         var element = declarations.FirstOrDefault(x => x.DeclarationIndex == dependency.DeclarationIndex).Element
                       ?? (declarations.Count == 1 ? declarations[0].Element : null);
 
-        return element?.Attribute("Version");
+        return element?.GetVersionAttribute();
     }
 }

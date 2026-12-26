@@ -12,6 +12,8 @@ public class FileSystem : IFileSystem
 
     public bool Exists(string path) => File.Exists(path);
 
+    public bool DirectoryExists(string path) => Directory.Exists(path);
+
     public Stream FileOpen(
         string path, FileMode mode, FileAccess access, FileShare share
     ) => File.Open(path, mode, access, share);

@@ -8,7 +8,6 @@ using Aviationexam.DependencyUpdater.TestsInfrastructure;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.IO;
 using Xunit;
 using ZLinq;
@@ -80,7 +79,6 @@ public class NugetDirectoryPackagesPropsParserTests(
         var response = directoryPackagesPropsParser.Parse(
             temporaryDirectoryProvider.TemporaryDirectory,
             nugetFile,
-            ImmutableDictionary<string, IReadOnlyCollection<NugetTargetFramework>>.Empty,
             targetFrameworks
         );
 
@@ -123,7 +121,6 @@ public class NugetDirectoryPackagesPropsParserTests(
         var response = directoryPackagesPropsParser.Parse(
             directoryPath,
             new NugetFile("Directory.Packages.props", ENugetFileType.Csproj),
-            ImmutableDictionary<string, IReadOnlyCollection<NugetTargetFramework>>.Empty,
             []
         );
 
@@ -184,7 +181,6 @@ public class NugetDirectoryPackagesPropsParserTests(
         var response = directoryPackagesPropsParser.Parse(
             temporaryDirectoryProvider.TemporaryDirectory,
             nugetFile,
-            ImmutableDictionary<string, IReadOnlyCollection<NugetTargetFramework>>.Empty,
             targetFrameworks
         );
 
@@ -268,7 +264,6 @@ public class NugetDirectoryPackagesPropsParserTests(
         var response = directoryPackagesPropsParser.Parse(
             temporaryDirectoryProvider.TemporaryDirectory,
             nugetFile,
-            ImmutableDictionary<string, IReadOnlyCollection<NugetTargetFramework>>.Empty,
             targetFrameworks
         );
 
@@ -357,7 +352,6 @@ public class NugetDirectoryPackagesPropsParserTests(
         var response = directoryPackagesPropsParser.Parse(
             temporaryDirectoryProvider.TemporaryDirectory,
             nugetFile,
-            ImmutableDictionary<string, IReadOnlyCollection<NugetTargetFramework>>.Empty,
             targetFrameworks
         );
 
@@ -466,7 +460,6 @@ public class NugetDirectoryPackagesPropsParserTests(
         );
 
         var nugetFile = new NugetFile("Directory.Packages.props", ENugetFileType.DirectoryPackagesProps);
-        var packagesTargetFrameworks = new Dictionary<string, IReadOnlyCollection<NugetTargetFramework>>();
         var targetFrameworks = new List<NugetTargetFramework>
         {
             new("netstandard2.0"),
@@ -476,7 +469,6 @@ public class NugetDirectoryPackagesPropsParserTests(
         var response = directoryPackagesPropsParser.Parse(
             temporaryDirectoryProvider.TemporaryDirectory,
             nugetFile,
-            packagesTargetFrameworks,
             targetFrameworks
         );
 

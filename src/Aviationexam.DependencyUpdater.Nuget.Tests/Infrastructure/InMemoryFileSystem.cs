@@ -31,6 +31,12 @@ internal sealed class InMemoryFileSystem : IFileSystem
 
     public bool Exists(string path) => _files.ContainsKey(Path.GetFullPath(path));
 
+    public bool DirectoryExists(string path)
+    {
+        var prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
+        return _files.Keys.Any(x => x.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
     public Stream FileOpen(string path, FileMode mode, FileAccess access, FileShare share)
     {
         path = Path.GetFullPath(path);

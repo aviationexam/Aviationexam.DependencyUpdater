@@ -9,6 +9,8 @@ public interface IFileSystem
 
     bool Exists(string path);
 
+    bool DirectoryExists(string path);
+
     Stream FileOpen(
         string path, FileMode mode, FileAccess access, FileShare share
     );
