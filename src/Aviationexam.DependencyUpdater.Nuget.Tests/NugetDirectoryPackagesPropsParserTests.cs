@@ -154,7 +154,7 @@ public class NugetDirectoryPackagesPropsParserTests(
                   </PropertyGroup>
                   <ItemGroup>
                     <PackageVersion Include="Meziantou.Analyzer" Version="2.0.195" />
-                    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="8.0.0" Condition="'$(TargetFramework)' == 'net8.0'" />
+                    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="8.0.0" Condition="$(TargetFramework) == 'net8.0'" />
                     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="9.0.4" Condition="'$(TargetFramework)' == 'net9.0'" />
                   </ItemGroup>
                 </Project>
@@ -230,7 +230,7 @@ public class NugetDirectoryPackagesPropsParserTests(
                   <ItemGroup>
                     <PackageVersion Include="Meziantou.Analyzer" Version="2.0.257" />
                   </ItemGroup>
-                  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+                  <ItemGroup Condition="$(TargetFramework) == 'net8.0'">
                     <PackageVersion Include="Microsoft.AspNetCore.WebUtilities" Version="8.0.22" />
                     <PackageVersion Include="Microsoft.Extensions.Caching.Abstractions" Version="8.0.0" />
                     <PackageVersion Include="System.Text.Json" Version="8.0.6" />

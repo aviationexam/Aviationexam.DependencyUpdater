@@ -57,8 +57,10 @@ public class SubmoduleCommitsFormatterTests
         Assert.Null(result);
     }
 
+    private const string LongTitle = "Update the dependency group for all projects that reference the shared library and its optional extensions";
+
     [Theory]
-    [InlineData("Fix the thing\n\nLonger body", "Fix the thing")]
+    [InlineData(LongTitle + "\n\nLonger body", LongTitle)]
     [InlineData("  Trim me  \r\nbody", "Trim me")]
     [InlineData("Use *bold* and `code` and <tag>", "Use \\*bold* and \\`code` and \\<tag>")]
     [InlineData("Merged PR 22542: Fix #12 by @octocat", "Merged PR 22542: Fix #\u200B12 by @\u200Boctocat")]

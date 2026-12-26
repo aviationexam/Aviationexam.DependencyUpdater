@@ -274,13 +274,13 @@ public class NugetCsprojParserTests(
                   </PropertyGroup>
 
                   <!-- Conditional ItemGroup -->
-                  <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
+                  <ItemGroup Condition="$(TargetFramework) == 'net9.0'">
                     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="9.0.0" />
                   </ItemGroup>
 
                   <!-- Conditional PackageReference element -->
                   <ItemGroup>
-                    <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.4" Condition="'$(TargetFramework)' == 'net9.0'" />
+                    <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.4" Condition="$(TargetFramework) == 'net9.0'" />
                     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.10" Condition="'$(TargetFramework)' == 'net8.0'" />
                   </ItemGroup>
 
