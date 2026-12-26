@@ -25,7 +25,9 @@ public class MergeCommitMessageBuilderTests
         var result = MergeCommitMessageBuilder.Build("Title", description);
 
         // Assert
-        Assert.Equal(MergeCommitMessageBuilder.MaxEncodedMessageLength, GetEncodedLength(result));
+        var encodedLength = GetEncodedLength(result);
+        Assert.Equal(MergeCommitMessageBuilder.MaxEncodedMessageLength, encodedLength);
+        Assert.True(encodedLength + MergeCommitMessageBuilder.CompletionOptionsReservedLength <= 4000);
         Assert.StartsWith("Title\n\naaa", result);
     }
 

@@ -25,6 +25,24 @@ public sealed class PackageDeclarationTests
     private const string Net10Condition = "'$(TargetFramework)' == 'net10.0'";
 
     [Theory]
+    [InlineData(PropsFile, "PackageVersion")]
+    [InlineData(ProjectFile, "PackageReference")]
+    public async Task Update_SingleUnconditionalDeclaration_ChangesVersion(string fileName, string element)
+    {
+        // Arrange
+        string Xml(string version) => $"""<Project><ItemGroup><{element} Include="A" Version="{version}" /></ItemGroup></Project>""";
+        var fileSystem = new InMemoryFileSystem { [fileName] = Xml("8.0.0") };
+        var dependency = Assert.Single(Parse(fileSystem, fileName));
+
+        // Act
+        var result = await WriteAsync(fileSystem, dependency, Package("A", 8, 0, 6), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(ESetVersion.VersionSet, result);
+        Assert.Equal(Xml("8.0.6"), fileSystem[fileName]);
+    }
+
+    [Theory]
     [InlineData(PropsFile, "'$(MSBuildProjectName)' != 'Legacy'", "'$(MSBuildProjectName)' == 'Legacy'")]
     [InlineData(PropsFile, "'$(TargetFramework)' == 'net8.0'", "'$(TargetFramework)' != 'net8.0'")]
     [InlineData(PropsFile, Net10Condition, Net8Condition)]
