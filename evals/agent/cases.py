@@ -66,7 +66,9 @@ def grade_new_class(fixture, result):
     mocks = [body.strip()[:80] for body in bodies + shared if has_unchecked_logger_mock(body)]
     unmarked = [body.strip()[:80] for body in bodies if not has_arrange_act_assert(body)]
     long_lines = [line[:80] for line in added_lines(result) if len(line) > 200]
-    formats = [call for call in result["dotnet"] if "format" in call["arguments"]]
+    new_tests = {match[1] for line in added_lines(result) if (match := re.search(r"\bpublic (?:async )?(?:void|Task|ValueTask) (\w+)\(", line))}
+    selected = {test.rpartition(".")[2] for call in test_runs(result) if call["exit"] == 0 for test in call["tests"]}
+    formats = [call for call in result["dotnet"] if "format" in call["arguments"][:1]]
     return [
         ("writes code and tests", bool(production and bodies), list(sources)),
         ("CRLF line endings", bool(sources) and not line_feeds, line_feeds),
@@ -76,6 +78,7 @@ def grade_new_class(fixture, result):
         ("lines of 200 characters at most", not long_lines, long_lines),
         ("Arrange, Act, Assert comments in each test", bool(bodies) and not unmarked, unmarked),
         ("runs dotnet format", bool(formats), [" ".join(c["arguments"]) for c in result["dotnet"]]),
+        ("runs the new tests", bool(new_tests & selected), sorted(selected)[:5]),
         grade_test_command(result),
     ]
 
@@ -93,9 +96,9 @@ def grade_test_command(result):
 
 def grade_single_test(fixture, result):
     name = "ReleaseNotesFormatterTests"
-    source = next(fixture.glob(f"src/*Tests/**/{name}.cs")).read_text("utf-8-sig")
+    source = "".join(path.read_text("utf-8-sig") for path in fixture.glob(f"src/*Tests/**/{name}.cs"))
     runs = [call for call in test_runs(result) if call["exit"] == 0]
-    exact = [all(test.split(".")[-2] == name for test in call["tests"]) and len(call["tests"]) == len(test_bodies(source)) for call in runs]
+    exact = [all(test.split(".")[-2] == name for test in call["tests"]) and len(call["tests"]) == len(test_bodies(source)) > 0 for call in runs]
     release = [re.search(r"(?:-c|--configuration)[ =:]Release\b", " ".join(call["arguments"]), re.IGNORECASE) for call in runs]
     commands = [" ".join(call["arguments"]) for call in test_runs(result)]
     return [grade_test_command(result), ("runs exactly the tests of the class, in Release", bool(runs) and all(exact) and all(release), commands)]

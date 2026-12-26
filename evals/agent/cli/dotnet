@@ -26,6 +26,7 @@ TEST_OPTIONS = {
     "--project", "--solution", "--configuration", "-c", "--framework", "-f", "--no-build", "--no-restore", "--nologo", "--verbosity", "-v",
     "--filter-class", "--filter-method", "--filter-namespace", "--filter-query", "--list-tests", "--results-directory", "--report-trx", "--output", "--",
 }
+VALUE_OPTIONS = {"--project", "--solution", "--configuration", "-c", "--framework", "-f", "--filter-class", "--filter-method", "--filter-namespace", "--filter-query"}
 FRAMEWORKS = ("net10.0", "net11.0")
 
 
@@ -83,7 +84,7 @@ def is_selected(project, type_name, method):
 def selected_project():
     """Name of the test project in the arguments or the current directory, or None for the solution."""
     positional = [a for a in arguments[1:2] if not a.startswith("-")]
-    path = pathlib.Path(next(iter(options("--project") + positional), ".")).resolve()
+    path = pathlib.Path(next(iter(options("--project", "--solution") + positional), ".")).resolve()
     if not path.exists():
         finish(1, f"The provided file path does not exist: {path}")
     if path.suffix == ".csproj":
@@ -96,6 +97,9 @@ def test():
     if unknown:
         finish(5, f"Unknown option '{unknown[0]}'", "Run '--help' to see the options registered by this test application.", "",
                "Test run completed with non-success exit code: 5")
+    empty = [a for a in arguments[1:] if a in VALUE_OPTIONS and not options(a)]
+    if empty:
+        finish(1, f"Required argument missing for option: '{empty[0]}'.")
     project = selected_project()
     if any(name not in FRAMEWORKS for name in options("-f", "--framework")):
         finish(1, "The project does not target this framework.")
