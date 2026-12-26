@@ -27,12 +27,12 @@ dotnet format
 # Run all tests
 dotnet test --no-build --configuration Release
 
-# Run one test class or method (the VSTest option --filter is not supported)
+# Run one test class or method: name the project that contains it (the VSTest option --filter is not supported)
 dotnet test --project src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release --filter-class "*TestClassName"
 dotnet test --project src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release --filter-method "*TestMethodName"
 
 # Run tests in a specific test project
-dotnet test --project src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release
+dotnet test src/Aviationexam.DependencyUpdater.Nuget.Tests/Aviationexam.DependencyUpdater.Nuget.Tests.csproj --no-build --configuration Release
 
 # Run tests with TRX report output
 dotnet test --no-build --configuration Release --results-directory TestResults --report-trx

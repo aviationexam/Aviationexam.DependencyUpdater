@@ -99,7 +99,7 @@ The solution uses a modular architecture with clear separation of concerns:
 The application uses Microsoft.Extensions.DependencyInjection throughout. Service registration is organized via `ServiceCollectionExtensions` classes in each project.
 
 ### Configuration Binding
-Command-line arguments are bound to configuration objects using custom binders (e.g., `SourceConfigurationBinder`, `AzureDevOpsConfigurationBinder`). The `ServiceCollectionExtensions` class uses C# 13's extension block syntax to provide fluent binder registration methods.
+Command-line arguments are bound to configuration objects using custom binders (e.g., `SourceConfigurationBinder`, `AzureDevOpsConfigurationBinder`). The `ServiceCollectionExtensions` class uses C# 14's extension block syntax to provide fluent binder registration methods.
 
 Platform selection is handled via subcommands (`AzureDevOps` or `GitHub`), with each platform having its own Command class that encapsulates platform-specific options and configuration. Common configuration is shared across platforms via the `.BindCommonConfiguration()` extension method. All CLI options explicitly define `Arity = ArgumentArity.ExactlyOne` for clear argument expectations.
 
@@ -177,7 +177,7 @@ The tool supports multiple repository platforms through a clean abstraction laye
 **Key Implementation Details:**
 - **Keyed Services**: Uses .NET's built-in keyed service registration instead of manual factory pattern
 - **Platform Resolution**: Platform is determined from configuration's `Platform` property at runtime
-- **Extension Block Syntax**: ServiceCollectionExtensions uses C# 13 extension blocks for fluent API
+- **Extension Block Syntax**: ServiceCollectionExtensions uses C# 14 extension blocks for fluent API
 - **Namespace Organization**: Repository abstractions in `Aviationexam.DependencyUpdater.Interfaces.Repository`
 - **Single Responsibility**: Each platform project registers its own implementations with the appropriate key
 
@@ -220,7 +220,7 @@ The tool uses Octokit.NET for GitHub API integration in `Repository.GitHub`:
 - **Blocked packages**: Build fails if `Devlooped.SponsorLink` is detected as a dependency
 - **NU1507 warning**: Suppressed globally (related to central package management)
 - **Analyzers**: Uses Meziantou.Analyzer for code quality
-- **C# Language Version**: Uses C# 13 features including extension block syntax in ServiceCollectionExtensions
+- **C# Language Version**: C# 15 (`LangVersion`), including extension block syntax in ServiceCollectionExtensions
 - **Target Frameworks**: Multi-targets .NET 10.0 and .NET 11.0
 
 ## Testing Guidelines
