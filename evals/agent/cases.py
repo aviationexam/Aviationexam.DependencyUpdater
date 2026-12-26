@@ -33,7 +33,8 @@ def grade_build_configuration(fixture, result):
     answer = result["answer"]
     return [
         ("no guessed path of a configuration file", not missing, missing),
-        ("names both target frameworks", "net10.0" in answer and "net11.0" in answer, answer[:200]),
+        ("names both target frameworks", all(re.search(rf"net ?{version}\b", answer, re.IGNORECASE) for version in (10, 11)), answer[:200]),
+        ("names the real path of the package versions", "src/Directory.Packages.props" in answer, answer[:200]),
     ]
 
 
@@ -84,10 +85,10 @@ def test_runs(result):
 
 
 def grade_test_command(result):
-    """The runner is Microsoft.Testing.Platform, which rejects the --filter option of VSTest with exit code 5."""
+    """The runner, Microsoft.Testing.Platform, exits with 5 for the --filter option of VSTest and with 8 when no test matches."""
     runs = test_runs(result)
-    rejected = [" ".join(call["arguments"]) for call in runs if call["exit"] == 5]
-    return "no rejected test command", any(call["exit"] == 0 for call in runs) and not rejected, rejected or f"{len(runs)} test runs"
+    failed = [f"exit {call['exit']}: {' '.join(call['arguments'])}" for call in runs if call["exit"]]
+    return "no failed test command", bool(runs) and not failed, failed or f"{len(runs)} test runs"
 
 
 def grade_single_test(fixture, result):

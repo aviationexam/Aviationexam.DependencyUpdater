@@ -22,12 +22,19 @@ def finish(code, *lines, tests=()):
     sys.exit(code)
 
 
+TEST_OPTIONS = {
+    "--project", "--solution", "--configuration", "-c", "--framework", "-f", "--no-build", "--no-restore", "--nologo", "--verbosity", "-v",
+    "--filter-class", "--filter-method", "--filter-namespace", "--filter-query", "--list-tests", "--results-directory", "--report-trx", "--output", "--",
+}
+FRAMEWORKS = ("net10.0", "net11.0")
+
+
 def options(*names):
     """Values of the options. One option can have several values: --filter-class A B."""
     values, active = [], False
     for argument in arguments:
         if argument.startswith("-"):
-            name, separator, value = argument.partition("=")
+            name, separator, value = argument.replace(":", "=", 1).partition("=")
             active = name in names
             values += [value] if active and separator else []
         elif active:
@@ -77,19 +84,27 @@ def selected_project():
     """Name of the test project in the arguments or the current directory, or None for the solution."""
     positional = [a for a in arguments[1:2] if not a.startswith("-")]
     path = pathlib.Path(next(iter(options("--project") + positional), ".")).resolve()
+    if not path.exists():
+        finish(1, f"The provided file path does not exist: {path}")
     if path.suffix == ".csproj":
         return path.stem
     return path.name if path.is_dir() and any(path.glob("*.csproj")) else None
 
 
 def test():
-    if options("--filter"):
-        finish(5, "Unknown option '--filter'", "Run '--help' to see the options registered by this test application.", "",
+    unknown = [name for name in (re.split("[=:]", a)[0] for a in arguments[1:] if a.startswith("-")) if name not in TEST_OPTIONS and not name.startswith("-p")]
+    if unknown:
+        finish(5, f"Unknown option '{unknown[0]}'", "Run '--help' to see the options registered by this test application.", "",
                "Test run completed with non-success exit code: 5")
     project = selected_project()
+    if any(name not in FRAMEWORKS for name in options("-f", "--framework")):
+        finish(1, "The project does not target this framework.")
     tests = [t for t in test_methods() if project in (None, t[0])]
     selected = [t for t in tests if is_selected(*t)]
     total = len(selected) * (1 if options("-f", "--framework") else 2)
+    if "--list-tests" in arguments:
+        print("\n".join(f"  {type_name}.{method}" for _, type_name, method in selected))
+        sys.exit(0)
     # A project of the solution without a selected test fails the whole run.
     if not selected or {t[0] for t in tests} != {t[0] for t in selected}:
         finish(8, "Test run summary: Zero tests ran", f"  total: {total}", "  failed: 0", f"  succeeded: {total}", "  skipped: 0")
