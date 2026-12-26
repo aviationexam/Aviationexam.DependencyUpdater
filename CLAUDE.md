@@ -25,10 +25,16 @@ dotnet test --no-build --configuration Release --results-directory TestResults -
 
 ### Code formatting
 ```bash
-# Check formatting (CI mode)
+# After each edit: check whitespace, line endings, encoding and the final newline of the .cs files (does not load the projects)
+dotnet format whitespace . --folder --verify-no-changes
+
+# Apply these whitespace fixes
+dotnet format whitespace . --folder
+
+# Once before you push: formatting check of CI, which also covers import order (much slower). Also run the Release build: it reports analyzer errors
 dotnet format --no-restore --verify-no-changes -v diag
 
-# Apply formatting
+# Fix what this check reports, then repeat the check
 dotnet format
 ```
 

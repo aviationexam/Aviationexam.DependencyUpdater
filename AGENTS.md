@@ -15,10 +15,16 @@ dotnet build --no-restore --nologo --configuration Release
 
 ### Format and Lint
 ```bash
-# Check code formatting (CI mode)
+# After each edit: check whitespace, line endings, encoding and the final newline of the .cs files (does not load the projects)
+dotnet format whitespace . --folder --verify-no-changes
+
+# Apply these whitespace fixes
+dotnet format whitespace . --folder
+
+# Once before you push: formatting check of CI, which also covers import order (much slower). Also run the Release build: it reports analyzer errors
 dotnet format --no-restore --verify-no-changes -v diag
 
-# Apply formatting
+# Fix what this check reports, then repeat the check
 dotnet format
 ```
 
@@ -59,7 +65,7 @@ dotnet run --project src/Aviationexam.DependencyUpdater/Aviationexam.DependencyU
 ### Import Organization
 - Use file-scoped namespaces: `namespace X;`
 - Group using statements WITHOUT blank lines between groups
-- No specific ordering enforced (internal/Microsoft/System can be mixed)
+- List ordinary `using` directives first, then `using static` directives, then aliases. Sort each group alphabetically without giving `System` priority.
 - `.editorconfig` sets `dotnet_sort_system_directives_first = false`
 
 ### Naming Conventions
