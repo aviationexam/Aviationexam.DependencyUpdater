@@ -21,6 +21,8 @@ public sealed record NugetDependency(
     /// </summary>
     public IReadOnlyList<string>? DeclarationConditions { get; init; }
 
+    internal (bool IsUpdate, bool IsVersionOverride)? DeclarationAttributes { get; init; }
+
     public bool Equals(NugetDependency? other)
     {
         if (ReferenceEquals(this, other)) return true;

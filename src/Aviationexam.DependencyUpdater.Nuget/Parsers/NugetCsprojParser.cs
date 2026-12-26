@@ -3,7 +3,6 @@ using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Microsoft.Extensions.Logging;
-using NuGet.Frameworks;
 using NuGet.Versioning;
 using System;
 using System.Collections.Generic;
@@ -47,12 +46,16 @@ public class NugetCsprojParser(
 
         foreach (var (packageReference, packageId, declarationIndex) in doc.GetPackageDeclarations("PackageReference"))
         {
-            var versionValue = packageReference.Attribute("Version")?.Value;
+            var versionValue = packageReference.GetVersionAttribute()?.Value;
 
             VersionRange? version = null;
-            if (!string.IsNullOrEmpty(versionValue))
+            if (NuGetVersion.TryParse(versionValue, out var parsedVersion))
             {
-                version = new VersionRange(new NuGetVersion(versionValue));
+                version = new VersionRange(parsedVersion);
+            }
+            else if (!string.IsNullOrEmpty(versionValue) && logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning("Version '{Version}' of package {PackageName} in {Path} cannot be updated", versionValue, packageId, nugetFile.RelativePath);
             }
 
             var conditions = packageReference.GetConditionsIncludingParents();
@@ -70,6 +73,7 @@ public class NugetCsprojParser(
             )
             {
                 DeclarationIndex = declarationIndex,
+                DeclarationAttributes = packageReference.GetDeclarationAttributes(),
                 DeclarationConditions = conditions,
             };
         }
@@ -153,7 +157,7 @@ public class NugetCsprojParser(
             if (!string.IsNullOrWhiteSpace(targetFrameworkVersion) && targetFrameworkVersion.StartsWith('v'))
             {
                 // Map version to appropriate short TFM format (net461, net462, etc.)
-                var netFrameworkTfm = MapFrameworkVersionToTfm(targetFrameworkVersion);
+                var netFrameworkTfm = LegacyTargetFramework.Parse(targetFrameworkVersion);
                 if (netFrameworkTfm is not null)
                 {
                     yield return new NugetTargetFramework(netFrameworkTfm);
@@ -161,10 +165,4 @@ public class NugetCsprojParser(
             }
         }
     }
-
-    private static string? MapFrameworkVersionToTfm(
-        string frameworkVersion
-    ) => Version.TryParse(frameworkVersion.TrimStart('v'), out var version)
-        ? new NuGetFramework(FrameworkConstants.FrameworkIdentifiers.Net, version).GetShortFolderName()
-        : null;
 }
