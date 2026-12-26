@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using NuGet.Common;
+using System;
 using System.Threading.Tasks;
 using ILogger = NuGet.Common.ILogger;
 using LogLevel = NuGet.Common.LogLevel;
@@ -26,12 +27,21 @@ public class NuGetLoggerAdapter(
         }
     }
 
-    public void LogInformation(string data)
+    public void LogInformation(string data) => Log(LogLevel.Information, data);
+
+    private static bool IsRoutineRequest(string data)
     {
-        if (logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Information))
+        var message = data.AsSpan().TrimStart();
+
+        var separator = message.IndexOf(' ');
+        if (separator < 0 || message[..separator] is not ("GET" or "OK" or "CACHE"))
         {
-            logger.LogInformation(data);
+            return false;
         }
+
+        var address = message[(separator + 1)..].TrimStart();
+        return address.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+               || address.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
     }
 
     public void LogMinimal(string data)
@@ -72,6 +82,7 @@ public class NuGetLoggerAdapter(
         {
             LogLevel.Debug => Microsoft.Extensions.Logging.LogLevel.Debug,
             LogLevel.Verbose => Microsoft.Extensions.Logging.LogLevel.Trace,
+            LogLevel.Information when IsRoutineRequest(data) => Microsoft.Extensions.Logging.LogLevel.Debug,
             LogLevel.Information => Microsoft.Extensions.Logging.LogLevel.Information,
             LogLevel.Minimal => Microsoft.Extensions.Logging.LogLevel.Information,
             LogLevel.Warning => Microsoft.Extensions.Logging.LogLevel.Warning,
