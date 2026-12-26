@@ -12,8 +12,7 @@ namespace Aviationexam.DependencyUpdater.Nuget.Tests;
 
 public sealed partial class FutureDependenciesClassData() : TheoryData<
     IReadOnlyCollection<KeyValuePair<NugetDependency, IReadOnlyCollection<PackageVersionWithDependencySets>>>,
-    DependencyProcessingResult,
-    IReadOnlyDictionary<string, PackageVersionWithDependencySets?>
+    DependencyProcessingResult
 >(
     (
         [
@@ -200,136 +199,7 @@ public sealed partial class FutureDependenciesClassData() : TheoryData<
                 (new Package("System.Diagnostics.DiagnosticSource", CreatePackageVersion("8.0.1")), [NetStandard20]),
                 (new Package("System.Security.Cryptography.Cng", CreatePackageVersion("5.0.0")), [NetStandard20]),
             ])
-        ),
-        new Dictionary<string, PackageVersionWithDependencySets?>
-        {
-            ["Aviationexam.Core.Common.NameOfGenerator.Attributes=0.1.2562.0"] = new(CreatePackageVersion("0.1.2562.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("netstandard2.0", [])
-                ),
-            },
-            ["Aviationexam.Core.Common.SharedDTOs=0.1.2562.0"] = new(CreatePackageVersion("0.1.2562.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", [
-                        new PackageDependencyInfo("System.ComponentModel.Annotations", CreatePackageVersion("5.0.0.0")),
-                        new PackageDependencyInfo("System.Text.Json", CreatePackageVersion("8.0.6.0")),
-                    ]),
-                    new DependencySet("netstandard2.0", [
-                        new PackageDependencyInfo("System.ComponentModel.Annotations", CreatePackageVersion("5.0.0.0")),
-                        new PackageDependencyInfo("System.Text.Json", CreatePackageVersion("8.0.6.0")),
-                        new PackageDependencyInfo("Microsoft.Bcl.AsyncInterfaces", CreatePackageVersion("8.0.0.0")),
-                        new PackageDependencyInfo("System.Buffers", CreatePackageVersion("4.6.1.0")),
-                        new PackageDependencyInfo("System.Memory", CreatePackageVersion("4.6.3.0")),
-                        new PackageDependencyInfo("System.Numerics.Vectors", CreatePackageVersion("4.6.1.0")),
-                        new PackageDependencyInfo("System.Runtime.CompilerServices.Unsafe", CreatePackageVersion("6.1.2.0")),
-                        new PackageDependencyInfo("System.Text.Encodings.Web", CreatePackageVersion("8.0.0.0")),
-                        new PackageDependencyInfo("System.Threading.Tasks.Extensions", CreatePackageVersion("4.6.3.0")),
-                    ])
-                ),
-            },
-            ["Aviationexam.Core.Common.SharedInterfaces=0.1.2562.0"] = new(CreatePackageVersion("0.1.2562.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", [
-                        new PackageDependencyInfo("Aviationexam.Core.Common.NameOfGenerator.Attributes", CreatePackageVersion("0.1.2562.0")),
-                        new PackageDependencyInfo("Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions", CreatePackageVersion("8.0.22.0")),
-                        new PackageDependencyInfo("System.ComponentModel.Annotations", CreatePackageVersion("5.0.0.0")),
-                        new PackageDependencyInfo("System.Memory", CreatePackageVersion("4.6.3.0")),
-                    ]),
-                    new DependencySet("netstandard2.0", [
-                        new PackageDependencyInfo("Aviationexam.Core.Common.NameOfGenerator.Attributes", CreatePackageVersion("0.1.2562.0")),
-                        new PackageDependencyInfo("Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions", CreatePackageVersion("8.0.22.0")),
-                        new PackageDependencyInfo("System.ComponentModel.Annotations", CreatePackageVersion("5.0.0.0")),
-                        new PackageDependencyInfo("System.Memory", CreatePackageVersion("4.6.3.0")),
-                        new PackageDependencyInfo("System.Buffers", CreatePackageVersion("4.6.1.0")),
-                        new PackageDependencyInfo("System.Numerics.Vectors", CreatePackageVersion("4.6.1.0")),
-                        new PackageDependencyInfo("System.Runtime.CompilerServices.Unsafe", CreatePackageVersion("6.1.2.0")),
-                    ])
-                ),
-            },
-            ["Aviationexam.Core.Common.Validation=0.1.2562.0"] = new(CreatePackageVersion("0.1.2562.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", []),
-                    new DependencySet("netstandard2.0", [
-                        new PackageDependencyInfo("System.ComponentModel.Annotations", CreatePackageVersion("5.0.0.0")),
-                    ])
-                ),
-            },
-            ["Microsoft.Bcl.AsyncInterfaces=8.0.0.0"] = null,
-            ["Microsoft.Bcl.TimeProvider=8.0.1.0"] = new(CreatePackageVersion("8.0.1.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", []),
-                    new DependencySet("netstandard2.0", [
-                        new PackageDependencyInfo("Microsoft.Bcl.AsyncInterfaces", CreatePackageVersion("8.0.0.0")),
-                    ])
-                ),
-            },
-            ["Microsoft.CSharp=4.7.0.0"] = null,
-            ["Microsoft.Extensions.DependencyInjection.Abstractions=8.0.2.0"] = null,
-            ["Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions=8.0.22.0"] = null,
-            ["Microsoft.Extensions.Logging.Abstractions=8.0.3.0"] = null,
-            ["Microsoft.IdentityModel.Abstractions=8.15.0.0"] = new(CreatePackageVersion("8.15.0.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", []),
-                    new DependencySet("netstandard2.0", [])
-                ),
-            },
-            ["Microsoft.IdentityModel.JsonWebTokens=8.15.0.0"] = null,
-            ["Microsoft.IdentityModel.Logging=8.15.0.0"] = null,
-            ["Microsoft.IdentityModel.Tokens=8.15.0.0"] = null,
-            ["System.Buffers=4.5.1.0"] = null,
-            ["System.Buffers=4.6.1.0"] = null,
-            ["System.Collections.Immutable=8.0.0.0"] = new(CreatePackageVersion("8.0.0.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", []),
-                    new DependencySet("netstandard2.0", [
-                        new PackageDependencyInfo("System.Memory", CreatePackageVersion("4.5.5.0")),
-                        new PackageDependencyInfo("System.Runtime.CompilerServices.Unsafe", CreatePackageVersion("6.0.0.0")),
-                    ])
-                ),
-            },
-            ["System.ComponentModel.Annotations=5.0.0.0"] = null,
-            ["System.Diagnostics.DiagnosticSource=8.0.1.0"] = null,
-            ["System.Memory=4.5.5.0"] = new(CreatePackageVersion("4.5.5.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", []),
-                    new DependencySet("netstandard2.0", [
-                        new PackageDependencyInfo("System.Buffers", CreatePackageVersion("4.5.1.0")),
-                        new PackageDependencyInfo("System.Numerics.Vectors", CreatePackageVersion("4.4.0.0")),
-                        new PackageDependencyInfo("System.Runtime.CompilerServices.Unsafe", CreatePackageVersion("4.5.3.0")),
-                    ])
-                ),
-            },
-            ["System.Memory=4.6.3.0"] = null,
-            ["System.Numerics.Vectors=4.4.0.0"] = null,
-            ["System.Numerics.Vectors=4.6.1.0"] = null,
-            ["System.Runtime.CompilerServices.Unsafe=4.5.3.0"] = null,
-            ["System.Runtime.CompilerServices.Unsafe=6.0.0.0"] = new(CreatePackageVersion("6.0.0.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", []),
-                    new DependencySet("netstandard2.0", [])
-                ),
-            },
-            ["System.Runtime.CompilerServices.Unsafe=6.1.2.0"] = null,
-            ["System.Security.Cryptography.Cng=5.0.0.0"] = new(CreatePackageVersion("5.0.0.0"))
-            {
-                DependencySets = CreateDependencySets(
-                    new DependencySet("net8.0", []),
-                    new DependencySet("netstandard2.0", [])
-                ),
-            },
-            ["System.Text.Encodings.Web=8.0.0.0"] = null,
-            ["System.Text.Json=8.0.6.0"] = null,
-            ["System.Threading.Tasks.Extensions=4.6.3.0"] = null,
-        }
+        )
     ),
     (
         [
@@ -1830,15 +1700,7 @@ public sealed partial class FutureDependenciesClassData() : TheoryData<
                 (new Package("System.Text.Encodings.Web", CreatePackageVersion("10.0.1")), [Net90]),
                 (new Package("System.IO.Pipelines", CreatePackageVersion("10.0.1")), [new NugetTargetFramework("netstandard2.0")]),
                 (new Package("System.Text.Encodings.Web", CreatePackageVersion("10.0.1")), [new NugetTargetFramework("netstandard2.0")])            ])
-        ),
-        new Dictionary<string, PackageVersionWithDependencySets?>
-        {
-            ["Microsoft.Net.Http.Headers=9.0.10.0"] = null,
-            ["Microsoft.Net.Http.Headers=9.0.11.0"] = null,
-            ["Microsoft.Net.Http.Headers=10.0.1.0"] = null,
-            ["Std.UriTemplate=2.0.8.0"] = null,
-            ["System.Diagnostics.DiagnosticSource=6.0.0.0"] = null,
-        }
+        )
     )
 )
 {

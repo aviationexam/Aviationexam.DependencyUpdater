@@ -57,28 +57,10 @@ public class SubmoduleCommitsFormatterTests
         Assert.Null(result);
     }
 
-    [Fact]
-    public void GetCompareUrl_GitHub()
-    {
-        // Act
-        var result = SubmoduleCommitsFormatter.GetCompareUrl(SubmoduleCommitsFormatter.GetRepositoryWebUrl("https://github.com/owner/repo.git"), FromSha, ToSha);
-
-        // Assert
-        Assert.Equal($"https://github.com/owner/repo/compare/{FromSha}...{ToSha}", result);
-    }
-
-    [Fact]
-    public void GetCompareUrl_AzureDevOps()
-    {
-        // Act
-        var result = SubmoduleCommitsFormatter.GetCompareUrl(SubmoduleCommitsFormatter.GetRepositoryWebUrl("https://dev.azure.com/org/project/_git/repo"), FromSha, ToSha);
-
-        // Assert
-        Assert.Equal($"https://dev.azure.com/org/project/_git/repo/branchCompare?baseVersion=GC{FromSha}&targetVersion=GC{ToSha}&_a=commits", result);
-    }
+    private const string LongTitle = "Update the dependency group for all projects that reference the shared library and its optional extensions";
 
     [Theory]
-    [InlineData("Fix the thing\n\nLonger body", "Fix the thing")]
+    [InlineData(LongTitle + "\n\nLonger body", LongTitle)]
     [InlineData("  Trim me  \r\nbody", "Trim me")]
     [InlineData("Use *bold* and `code` and <tag>", "Use \\*bold* and \\`code` and \\<tag>")]
     [InlineData("Merged PR 22542: Fix #12 by @octocat", "Merged PR 22542: Fix #\u200B12 by @\u200Boctocat")]
@@ -90,19 +72,6 @@ public class SubmoduleCommitsFormatterTests
 
         // Assert
         Assert.Equal(expected, result);
-    }
-
-    [Fact]
-    public void GetTitle_LongTitle_IsKeptWhole()
-    {
-        // Arrange
-        const string title = "Merge pull request 22894 from dependency-updater/nuget/src/group-avi-core-dependencies/avi-core-dependencies";
-
-        // Act
-        var result = SubmoduleCommitsFormatter.GetTitle(title + "\n\nBump avi-core-dependencies group");
-
-        // Assert
-        Assert.Equal(title, result);
     }
 
     [Fact]

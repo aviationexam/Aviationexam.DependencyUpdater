@@ -290,8 +290,7 @@ public class GitSourceVersioningWorkspacePushTests
             File.WriteAllText(Path.Join(humanWorkingCopy, "b.txt"), "b");
             GitCli.Run(humanWorkingCopy, "add", ".");
             GitCli.Run(humanWorkingCopy, "commit", "-q", "-m", "Initial commit");
-            GitCli.Run(humanWorkingCopy, "push", "-q", "origin", $"HEAD:{SourceBranch}");
-            GitCli.Run(humanWorkingCopy, "push", "-q", "origin", $"HEAD:{UpdaterBranch}");
+            GitCli.Run(humanWorkingCopy, "push", "-q", "origin", $"HEAD:{SourceBranch}", $"HEAD:{UpdaterBranch}");
 
             GitCli.Run(root, "clone", "-q", remote, updaterClone);
 

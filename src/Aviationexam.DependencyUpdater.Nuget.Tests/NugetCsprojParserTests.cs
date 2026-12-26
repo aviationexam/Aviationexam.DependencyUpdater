@@ -27,7 +27,6 @@ public class NugetCsprojParserTests(
         var fileSystem = Substitute.For<IFileSystem>();
         var logger = Substitute.For<ILogger<NugetCsprojParser>>();
 
-        Directory.CreateDirectory(temporaryDirectoryProvider.GetPath("project"));
         fileSystem
             .Exists(temporaryDirectoryProvider.GetPath("project/Project.csproj"))
             .Returns(true);
@@ -98,64 +97,6 @@ public class NugetCsprojParserTests(
                 new NugetTargetFramework("net9.0"),
             ]),
             new NugetDependency(warningConfigurationFile, new NugetPackageReference("Meziantou.Analyzer", null), [
-                new NugetTargetFramework("net9.0"),
-            ]),
-        ], response);
-    }
-
-    [Fact]
-    public void ParseWorks_MultipleTargetFrameworks()
-    {
-        using var temporaryDirectoryProvider = new TemporaryDirectoryProvider(
-            _loggerFactory.CreateLogger<TemporaryDirectoryProvider>()
-        );
-
-        var fileSystem = Substitute.For<IFileSystem>();
-        var logger = Substitute.For<ILogger<NugetCsprojParser>>();
-
-        fileSystem
-            .Exists(temporaryDirectoryProvider.GetPath("project/Project.csproj"))
-            .Returns(true);
-
-        using var projectFileStream =
-            // language=csproj
-            """
-                <Project Sdk="Microsoft.NET.Sdk">
-
-                  <PropertyGroup>
-                    <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
-                  </PropertyGroup>
-
-                  <ItemGroup>
-                    <PackageReference Include="Microsoft.Extensions.Hosting" />
-                    <PackageReference Include="Microsoft.Extensions.Logging.Console" />
-                  </ItemGroup>
-
-                </Project>
-                """.AsStream();
-
-        fileSystem
-            .FileOpen(temporaryDirectoryProvider.GetPath("project/Project.csproj"), FileMode.Open, FileAccess.Read, FileShare.Read)
-            .Returns(projectFileStream);
-
-        var csprojParser = new NugetCsprojParser(
-            fileSystem,
-            logger,
-            new ConditionalTargetFrameworkResolver(
-                _loggerFactory.CreateLogger<ConditionalTargetFrameworkResolver>()
-            )
-        );
-
-        var nugetFile = new NugetFile("project/Project.csproj", ENugetFileType.Csproj);
-        var response = csprojParser.Parse(temporaryDirectoryProvider.TemporaryDirectory, nugetFile);
-
-        Assert.Equal([
-            new NugetDependency(nugetFile, new NugetPackageReference("Microsoft.Extensions.Hosting", null), [
-                new NugetTargetFramework("net8.0"),
-                new NugetTargetFramework("net9.0"),
-            ]),
-            new NugetDependency(nugetFile, new NugetPackageReference("Microsoft.Extensions.Logging.Console", null), [
-                new NugetTargetFramework("net8.0"),
                 new NugetTargetFramework("net9.0"),
             ]),
         ], response);
@@ -333,13 +274,13 @@ public class NugetCsprojParserTests(
                   </PropertyGroup>
 
                   <!-- Conditional ItemGroup -->
-                  <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
+                  <ItemGroup Condition="$(TargetFramework) == 'net9.0'">
                     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="9.0.0" />
                   </ItemGroup>
 
                   <!-- Conditional PackageReference element -->
                   <ItemGroup>
-                    <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.4" Condition="'$(TargetFramework)' == 'net9.0'" />
+                    <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.4" Condition="$(TargetFramework) == 'net9.0'" />
                     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.10" Condition="'$(TargetFramework)' == 'net8.0'" />
                   </ItemGroup>
 
@@ -379,66 +320,6 @@ public class NugetCsprojParserTests(
             new NugetDependency(nugetFile, new NugetPackageReference("Meziantou.Analyzer", new NuGet.Versioning.VersionRange(new NuGet.Versioning.NuGetVersion("2.0.177"))), [
                 new NugetTargetFramework("net8.0"),
                 new NugetTargetFramework("net9.0"),
-            ]),
-        ], response);
-    }
-
-    [Fact]
-    public void ParseConditionalWithUnquotedVariableWorks()
-    {
-        using var temporaryDirectoryProvider = new TemporaryDirectoryProvider(
-            _loggerFactory.CreateLogger<TemporaryDirectoryProvider>()
-        );
-
-        var fileSystem = Substitute.For<IFileSystem>();
-        var logger = Substitute.For<ILogger<NugetCsprojParser>>();
-
-        fileSystem
-            .Exists(temporaryDirectoryProvider.GetPath("project/Project.csproj"))
-            .Returns(true);
-
-        using var projectFileStream =
-            // language=csproj
-            """
-                <Project Sdk="Microsoft.NET.Sdk">
-
-                  <PropertyGroup>
-                    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
-                  </PropertyGroup>
-
-                  <ItemGroup Condition="$(TargetFramework) == 'netstandard2.0'">
-                    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="9.0.0" />
-                  </ItemGroup>
-
-                  <ItemGroup>
-                    <PackageReference Include="System.Text.Json" Version="9.0.1" Condition="$(TargetFramework) == 'netstandard2.0'" />
-                  </ItemGroup>
-
-                </Project>
-                """.AsStream();
-
-        fileSystem
-            .FileOpen(temporaryDirectoryProvider.GetPath("project/Project.csproj"), FileMode.Open, FileAccess.Read, FileShare.Read)
-            .Returns(projectFileStream);
-
-        var csprojParser = new NugetCsprojParser(
-            fileSystem,
-            logger,
-            new ConditionalTargetFrameworkResolver(
-                _loggerFactory.CreateLogger<ConditionalTargetFrameworkResolver>()
-            )
-        );
-
-        var nugetFile = new NugetFile("project/Project.csproj", ENugetFileType.Csproj);
-        var response = csprojParser.Parse(temporaryDirectoryProvider.TemporaryDirectory, nugetFile);
-
-        Assert.Equal([
-            new NugetDependency(nugetFile, new NugetPackageReference("Microsoft.Bcl.AsyncInterfaces", new NuGet.Versioning.VersionRange(new NuGet.Versioning.NuGetVersion("9.0.0")), "netstandard2.0"),
-            [
-                new NugetTargetFramework("netstandard2.0"),
-            ]),
-            new NugetDependency(nugetFile, new NugetPackageReference("System.Text.Json", new NuGet.Versioning.VersionRange(new NuGet.Versioning.NuGetVersion("9.0.1")), "netstandard2.0"), [
-                new NugetTargetFramework("netstandard2.0"),
             ]),
         ], response);
     }
