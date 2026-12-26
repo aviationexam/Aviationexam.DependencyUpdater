@@ -7,6 +7,7 @@ using Aviationexam.DependencyUpdater.Nuget.Filtering;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Aviationexam.DependencyUpdater.Nuget.Parsers;
+using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Services;
 using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
 using Aviationexam.DependencyUpdater.Nuget.Writers;
@@ -572,7 +573,7 @@ public sealed class UpdateSelectionTests
         {
             ["Directory.Packages.props"] = CentralVersions(CentralVersion(B3), CentralVersion(C1)),
             ["Root.csproj"] = Project(Net100, C1),
-            ["Nested/Directory.Packages.props"] = CentralVersions(import, CentralVersion(A1)),
+            ["Nested/Directory.Packages.props"] = CentralVersions(CentralVersion(A1)).Replace("<ItemGroup>", $"{import}<ItemGroup>", StringComparison.Ordinal),
             ["Nested/Nested.csproj"] = Project(Net80, A1),
         });
 
@@ -599,7 +600,15 @@ public sealed class UpdateSelectionTests
     private static string CentralVersion(Package package, string? condition = null) =>
         $"<PackageVersion Include=\"{package.Name}\" Version=\"{package.Version.GetSerializedVersion()}\" Condition=\"{condition}\" />";
 
-    private static string CentralVersions(params string[] versions) => $"<Project><ItemGroup>{string.Concat(versions)}</ItemGroup></Project>";
+    private static string CentralVersions(params string[] versions) => $"""
+        <Project>
+          <PropertyGroup>
+            <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+            <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+          </PropertyGroup>
+          <ItemGroup>{string.Concat(versions)}</ItemGroup>
+        </Project>
+        """;
 
     private static string Project(string targetFrameworks, params Package[] referencedPackages) => $"""
         <Project Sdk="Microsoft.NET.Sdk">
@@ -621,7 +630,9 @@ public sealed class UpdateSelectionTests
             new NugetConfigParser(fileSystem, NullLogger<NugetConfigParser>.Instance),
             new NugetDirectoryPackagesPropsParser(fileSystem, NullLogger<NugetDirectoryPackagesPropsParser>.Instance, conditionalTargetFrameworkResolver),
             new NugetCsprojParser(fileSystem, NullLogger<NugetCsprojParser>.Instance, conditionalTargetFrameworkResolver),
-            new DotnetToolsParser(fileSystem, NullLogger<DotnetToolsParser>.Instance)
+            new DotnetToolsParser(fileSystem, NullLogger<DotnetToolsParser>.Instance),
+            fileSystem,
+            NullLogger<ProjectEvaluator>.Instance
         ).CreateContext(
             new RepositoryConfig { RepositoryPath = InMemoryFileSystem.RepositoryPath },
             defaultTargetFrameworks: []

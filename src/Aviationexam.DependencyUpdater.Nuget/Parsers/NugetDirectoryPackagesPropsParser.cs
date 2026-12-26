@@ -20,8 +20,7 @@ public class NugetDirectoryPackagesPropsParser(
     public IEnumerable<NugetDependency> Parse(
         string repositoryPath,
         NugetFile nugetFile,
-        IReadOnlyDictionary<string, IReadOnlyCollection<NugetTargetFramework>> packagesTargetFrameworks,
-        IReadOnlyCollection<NugetTargetFramework> unreferencedTargetFrameworks
+        IReadOnlyCollection<NugetTargetFramework> targetFrameworks
     )
     {
         var directoryPackagesPropsFilePath = nugetFile.GetFullPath(repositoryPath);
@@ -43,7 +42,8 @@ public class NugetDirectoryPackagesPropsParser(
         return doc
             .GetPackageDeclarations("PackageVersion")
             .AsValueEnumerable()
-            .Where(x => x.Element.Attribute("Version") is not null)
+            .Select(x => (x.Element, x.PackageName, x.DeclarationIndex, Version: ParseVersion(x.Element, x.PackageName, nugetFile)))
+            .Where(x => x.Version is not null)
             .Select(x =>
             {
                 var condition = conditionalTargetFrameworkResolver.Resolve(x.Element.GetConditionsIncludingParents(), x.PackageName);
@@ -52,15 +52,10 @@ public class NugetDirectoryPackagesPropsParser(
                     nugetFile,
                     new NugetPackageVersion(
                         x.PackageName,
-                        new NuGetVersion(x.Element.Attribute("Version")!.Value),
+                        x.Version!,
                         condition
                     ),
-                    GetEffectiveTargetFrameworks(
-                        condition,
-                        x.PackageName,
-                        packagesTargetFrameworks,
-                        unreferencedTargetFrameworks
-                    )
+                    string.IsNullOrEmpty(condition) ? targetFrameworks : [new NugetTargetFramework(condition)]
                 )
                 {
                     DeclarationIndex = x.DeclarationIndex,
@@ -70,28 +65,19 @@ public class NugetDirectoryPackagesPropsParser(
             .ToList();
     }
 
-    public bool HasImport(string repositoryPath, NugetFile nugetFile)
+    private NuGetVersion? ParseVersion(XElement element, string packageName, NugetFile nugetFile)
     {
-        using var stream = fileSystem.FileOpen(nugetFile.GetFullPath(repositoryPath), FileMode.Open, FileAccess.Read, FileShare.Read);
-
-        return XDocument.Load(stream).Descendants().AsValueEnumerable().Any(x => x.Name.LocalName == "Import");
-    }
-
-    private IReadOnlyCollection<NugetTargetFramework> GetEffectiveTargetFrameworks(
-        string? conditionalTargetFramework,
-        string packageName,
-        IReadOnlyDictionary<string, IReadOnlyCollection<NugetTargetFramework>> packagesTargetFrameworks,
-        IReadOnlyCollection<NugetTargetFramework> unreferencedTargetFrameworks
-    )
-    {
-        // If there's a condition, try to extract the target framework
-        if (!string.IsNullOrEmpty(conditionalTargetFramework))
+        var versionValue = element.Attribute("Version")?.Value;
+        if (NuGetVersion.TryParse(versionValue, out var version))
         {
-            return [new NugetTargetFramework(conditionalTargetFramework)];
+            return version;
         }
 
-        return packagesTargetFrameworks.TryGetValue(packageName, out var packageTargetFrameworks)
-            ? packageTargetFrameworks
-            : unreferencedTargetFrameworks;
+        if (versionValue is not null && logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning("Version '{Version}' of package {PackageName} in {Path} cannot be updated", versionValue, packageName, nugetFile.RelativePath);
+        }
+
+        return null;
     }
 }

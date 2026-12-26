@@ -120,7 +120,6 @@ public sealed class PackageDeclarationTests
             ? new NugetDirectoryPackagesPropsParser(fileSystem, NullLogger<NugetDirectoryPackagesPropsParser>.Instance, conditionResolver).Parse(
                 InMemoryFileSystem.RepositoryPath,
                 new NugetFile(fileName, ENugetFileType.DirectoryPackagesProps),
-                new Dictionary<string, IReadOnlyCollection<NugetTargetFramework>>(),
                 [new NugetTargetFramework("net8.0"), new NugetTargetFramework("net10.0")]
             )
             : new NugetCsprojParser(fileSystem, NullLogger<NugetCsprojParser>.Instance, conditionResolver).Parse(
