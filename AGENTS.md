@@ -86,6 +86,19 @@ dotnet run --project src/Aviationexam.DependencyUpdater/Aviationexam.DependencyU
 - Use record types for immutable data: `public sealed record Package(string Name, PackageVersion Version)`
 - Target frameworks: .NET 9.0 and .NET 10.0
 
+### Typed Structures
+- Always represent structured data as a typed structure, in production code and in tests: an existing domain type, or a small `record` when none fits
+- Use a formatted string only when the text itself is the result, such as a pull request title or a serialized file
+- In tests, compare typed values. `[InlineData]` accepts only constants, so pass typed expected values with `TheoryData` and `[MemberData]`
+
+```csharp
+// ✅ Correct - each value has a name and a type
+Assert.Equal([new EvaluatedPackage("net8.0", package, IsEditable: false)], packages);
+
+// ❌ Wrong - the values are encoded in a string
+Assert.Equal(["net8.0: A 8.0.0 (fixed)"], packages);
+```
+
 ### Error Handling
 - Use try/catch with structured logging via `ILogger`
 - Guard logging with `logger.IsEnabled(LogLevel.X)` for performance
