@@ -29,9 +29,23 @@ jobs:
       - uses: actions/checkout@v7
       - name: Fetch all history for all tags and branches
         run: git fetch --prune --unshallow
+      - name: Check for proxy-only changes
+        id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          proxy=src/Aviationexam.DependencyUpdater.Repository.GitHub.Proxy
+          # Compare the merged tree with the PR base. If either is unavailable, build as usual.
+          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- . ":(exclude)$proxy/**" &&
+             git diff --name-only "$BASE_SHA" HEAD -- "$proxy/" | grep . > /dev/null; then
+            echo 'proxy_only=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore
+        if: steps.changes.outputs.proxy_only != 'true'
         run: dotnet restore --nologo
       - name: Build
+        if: steps.changes.outputs.proxy_only != 'true'
         run: dotnet build --no-restore --nologo --configuration Release
 
   code-style:
