@@ -83,6 +83,7 @@ public sealed class NugetUpdater(
             packageConfig.ExecuteRestore,
             packageConfig.RestoreDirectory,
             groupedPackagesToUpdate,
+            dependencyAnalysisResult.PackageDependencies,
             nugetUpdaterContext,
             sourceRepositories,
             cachingConfiguration,

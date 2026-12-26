@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ZLinq;
@@ -57,7 +58,7 @@ public sealed class DependencyAnalyzer(
 
         var packageFlags = processingResult.PackageFlags;
         var dependenciesToCheck = processingResult.DependenciesToCheck;
-        var dependentPackages = new Dictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>>();
+        var packageDependencies = new Dictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<Package>>();
 
         // Process dependencies to check
         await ProcessDependenciesToCheckAsync(
@@ -67,16 +68,17 @@ public sealed class DependencyAnalyzer(
             dependenciesToCheck,
             sourceRepositories,
             nugetUpdaterContext,
-            dependentPackages,
+            packageDependencies,
             cachingConfiguration,
             cancellationToken
         );
 
-        ResolveUnknownFlags(dependentPackages, packageFlags);
+        ResolveUnknownFlags(packageDependencies, packageFlags);
 
         return new DependencyAnalysisResult(
             possiblePackageVersionsResult.DependencyToUpdate,
-            packageFlags
+            packageFlags,
+            packageDependencies
         );
     }
 
@@ -209,7 +211,7 @@ public sealed class DependencyAnalyzer(
         Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)> dependenciesToCheck,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         NugetUpdaterContext context,
-        IDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages,
+        IDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<Package>> packageDependencies,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
     )
@@ -243,7 +245,7 @@ public sealed class DependencyAnalyzer(
                     packageMetadata,
                     packageFlags,
                     dependenciesToCheck,
-                    dependentPackages
+                    packageDependencies
                 );
             }
         }
@@ -257,30 +259,18 @@ public sealed class DependencyAnalyzer(
         PackageVersionWithDependencySets packageVersion,
         IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> packageFlags,
         Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)> dependenciesToCheck,
-        IDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages
+        IDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<Package>> packageDependencies
     )
     {
         foreach (var dependencySet in targetFrameworksResolver.GetPreferredDependencySets(packageVersion.DependencySets, targetFrameworks))
         {
-            var dependencies = dependencyUpdateProcessor.ProcessDependencySet(
+            packageDependencies[(package, new NugetTargetFramework(dependencySet.TargetFramework))] = dependencyUpdateProcessor.ProcessDependencySet(
                 ignoreResolver,
                 currentPackageVersionsPerTargetFramework,
                 packageFlags,
                 dependenciesToCheck,
                 dependencySet
             );
-
-            foreach (var dependency in dependencies)
-            {
-                var key = (dependency, new NugetTargetFramework(dependencySet.TargetFramework));
-                if (!dependentPackages.TryGetValue(key, out var dependents))
-                {
-                    dependents = [];
-                    dependentPackages[key] = dependents;
-                }
-
-                dependents.Add(package);
-            }
         }
     }
 
@@ -288,10 +278,14 @@ public sealed class DependencyAnalyzer(
     /// Marks every package that reaches an ignored dependency in the same target framework, and all remaining packages as valid.
     /// </summary>
     private static void ResolveUnknownFlags(
-        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages,
+        IReadOnlyDictionary<(Package Package, NugetTargetFramework TargetFramework), IReadOnlyCollection<Package>> packageDependencies,
         IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> packageFlags
     )
     {
+        var dependentPackages = packageDependencies
+            .SelectMany(x => x.Value.Select(dependency => (Dependency: (dependency, x.Key.TargetFramework), Dependent: x.Key.Package)))
+            .ToLookup(x => x.Dependency, x => x.Dependent);
+
         var ignoredPackages = new Queue<(Package Package, NugetTargetFramework TargetFramework)>(
             packageFlags.AsValueEnumerable()
                 .SelectMany(x => x.Value.AsValueEnumerable()
@@ -304,12 +298,7 @@ public sealed class DependencyAnalyzer(
 
         while (ignoredPackages.TryDequeue(out var ignoredPackage))
         {
-            if (!dependentPackages.TryGetValue(ignoredPackage, out var dependents))
-            {
-                continue;
-            }
-
-            foreach (var dependent in dependents)
+            foreach (var dependent in dependentPackages[ignoredPackage])
             {
                 var frameworkFlags = packageFlags[dependent];
                 if (frameworkFlags[ignoredPackage.TargetFramework] is EDependencyFlag.Unknown)

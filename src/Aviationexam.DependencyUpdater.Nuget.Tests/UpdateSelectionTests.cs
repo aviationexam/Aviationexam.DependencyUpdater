@@ -75,6 +75,30 @@ public sealed class UpdateSelectionTests
         Assert.Equal([A15], updates);
     }
 
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(0, false)]
+    public async Task UndeclaredDependencyNeedsHigherPinnedVersion_BlocksUpdate(int pinnedMinorVersion, bool isUpdated)
+    {
+        // Arrange
+        var undeclared = Package("Undeclared", 1, 0, 0);
+        var requiredPinned = Package("Pinned", 2, 5, 0);
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(Net80, [AtLeast(undeclared)])] },
+            { undeclared, [new DependencySet(NetStandard20, [AtLeast(requiredPinned)])] },
+            { Package("Pinned", 2, 0, 0), [] },
+            { requiredPinned, [] },
+        };
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, ignoreEntries: [], Uses(A1, Net100), Uses(Package("Pinned", 2, pinnedMinorVersion, 0), Net100));
+
+        // Assert
+        Assert.Equal(isUpdated, updates.Contains(A2));
+    }
+
     [Fact]
     public async Task IgnoredDependencyOnlyInNearestGroup_BlocksUpdate()
     {
@@ -732,7 +756,7 @@ public sealed class UpdateSelectionTests
             TestContext.Current.CancellationToken
         );
 
-        var packageVersions = new PackageVersionSet(context.ProjectGraph);
+        var packageVersions = new PackageVersionSet(context.ProjectGraph, result.PackageDependencies);
 
         return
         [
