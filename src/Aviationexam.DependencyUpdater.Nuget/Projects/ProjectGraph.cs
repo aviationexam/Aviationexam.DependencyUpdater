@@ -24,8 +24,8 @@ public sealed class ProjectGraph
         Nodes = [.. projects.Select(x => new ProjectNode(x.Context, GetRestoredPackages(x)))];
         _nodes = Nodes
             .SelectMany(node => node.Packages.Values
-                .Where(x => x.Package.Declaration is not null)
-                .Select(x => (Declaration: x.Package.Declaration!, Node: node))
+                .SelectMany(x => x.Package.Declarations)
+                .Select(declaration => (Declaration: declaration, Node: node))
             )
             .ToLookup(x => x.Declaration, x => x.Node);
     }
