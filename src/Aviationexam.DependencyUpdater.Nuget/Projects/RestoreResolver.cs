@@ -31,9 +31,30 @@ public sealed class RestoreResolver(
 
     /// <param name="project">The restored project</param>
     /// <param name="updates">Versions that replace the declared ones</param>
+    /// <returns>The problems and packages of every restore that is possible when it is unknown which declarations apply.</returns>
     public RestoreResult Restore(
         EvaluatedProject project,
         IReadOnlyDictionary<PackageDeclaration, PackageVersion> updates
+    )
+    {
+        var alternatives = projectGraph.GetRestoredPackages(project).Select(x => x.Alternatives.Count).DefaultIfEmpty().Max();
+        var results = Enumerable.Range(0, alternatives + 1).Select(x => Restore(project, updates, alternativeIndex: x)).ToList();
+
+        return new RestoreResult(
+            [.. results.SelectMany(x => x.Problems).DistinctBy(x => x.Key)],
+            results.Exists(x => x.PackageNames is null)
+                ? null
+                : results.SelectMany(x => x.PackageNames!).ToHashSet(StringComparer.OrdinalIgnoreCase)
+        );
+    }
+
+    /// <param name="project">The restored project</param>
+    /// <param name="updates">Versions that replace the declared ones</param>
+    /// <param name="alternativeIndex">Selects the version of each package from its possible ones, the last one when a package has fewer</param>
+    private RestoreResult Restore(
+        EvaluatedProject project,
+        IReadOnlyDictionary<PackageDeclaration, PackageVersion> updates,
+        int alternativeIndex
     )
     {
         var resolution = Resolution.Create();
@@ -41,7 +62,7 @@ public sealed class RestoreResolver(
         for (var i = 0; i < MaxIterations; i++)
         {
             var previousPackages = resolution.Packages;
-            if (Resolve(project, updates, previousPackages) is not { } nextResolution)
+            if (Resolve(project, updates, alternativeIndex, previousPackages) is not { } nextResolution)
             {
                 break;
             }
@@ -82,6 +103,7 @@ public sealed class RestoreResolver(
     private Resolution? Resolve(
         EvaluatedProject project,
         IReadOnlyDictionary<PackageDeclaration, PackageVersion> updates,
+        int alternativeIndex,
         Dictionary<string, ResolvedPackage> previousPackages
     )
     {
@@ -90,6 +112,7 @@ public sealed class RestoreResolver(
         var visitedScopes = new Dictionary<string, List<ImmutableHashSet<string>>>(StringComparer.OrdinalIgnoreCase);
         var dependents = new Queue<Dependent>();
         var pinnedPackages = project.Packages.Values
+            .Select(GetPossiblePackage)
             .Where(x => !x.IsReferenced)
             .ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
 
@@ -127,7 +150,7 @@ public sealed class RestoreResolver(
                 return;
             }
 
-            var packages = visitedProject.Packages.Values.Where(x => x.IsReferenced && (isRestoredProject || !x.IsPrivate)).ToList();
+            var packages = visitedProject.Packages.Values.Select(GetPossiblePackage).Where(x => x.IsReferenced && (isRestoredProject || !x.IsPrivate)).ToList();
             var childScope = isRestoredProject ? restoredProjectScope : scope.Union(packages.Select(x => x.Name));
 
             foreach (var package in packages)
@@ -226,6 +249,10 @@ public sealed class RestoreResolver(
 
             return true;
         }
+
+        ProjectPackage GetPossiblePackage(ProjectPackage package) => alternativeIndex == 0 || package.Alternatives.Count == 0
+            ? package
+            : package.Alternatives[Math.Min(alternativeIndex, package.Alternatives.Count) - 1];
 
         PackageVersion GetVersion(ProjectPackage package) =>
             package.Declaration is { } declaration && updates.TryGetValue(declaration, out var version) ? version : package.Version;

@@ -43,7 +43,7 @@ public sealed class PackageCatalogLoader(
         foreach (var projects in projectsByTargetFramework)
         {
             var targetFramework = new NugetTargetFramework(projects.Key);
-            var declaredPackages = projects.SelectMany(context.ProjectGraph.GetRestoredPackages).Distinct().ToList();
+            var declaredPackages = projects.SelectMany(context.ProjectGraph.GetRestoredPackages).SelectMany(x => x.PossiblePackages).Distinct().ToList();
             var declaredVersions = declaredPackages
                 .Select(x => new Package(x.Name, x.Version))
                 .Concat(candidates.Select(x => new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion))))

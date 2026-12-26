@@ -665,6 +665,34 @@ public sealed class UpdateSelectorTests
         Assert.Contains("'C'", rejectedUpdate.Reason);
     }
 
+    [Theory]
+    [InlineData(0, "1.0.0", false)]
+    [InlineData(1, "1.0.0", false)]
+    [InlineData(0, "2.0.0", true)]
+    [InlineData(1, "2.0.0", true)]
+    public async Task PackageIsDeclaredForEachConfiguration_ChecksUpdateOfEachDeclaration(int updatedDeclaration, string versionOfB, bool isUpdated)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [AppPath] = Project(
+                Net100,
+                $"""
+                <PackageReference Include="A" Version="1.0.0" Condition="'$(Configuration)' == 'Debug'" />
+                <PackageReference Include="A" Version="1.0.0" Condition="'$(Configuration)' == 'Release'" />
+                <PackageReference Include="B" Version="{versionOfB}" />
+                """
+            ),
+        };
+        var update = new Update(AppPath, A2, updatedDeclaration);
+
+        // Act
+        var updates = await SelectAsync(fileSystem, FeedWithA2RequiringB2, update);
+
+        // Assert
+        Assert.Equal(isUpdated ? [update] : [], updates);
+    }
+
     private static string PinnedVersions(string items) => CentralVersions(items).Replace(
         "</PropertyGroup>", "<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled></PropertyGroup>"
     );
@@ -676,7 +704,8 @@ public sealed class UpdateSelectorTests
     [
         .. selection.Updates.Select(x => new Update(
             x.NugetDependency.NugetFile.RelativePath,
-            new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion))
+            new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion)),
+            x.NugetDependency.DeclarationIndex
         )),
     ];
 
@@ -691,7 +720,7 @@ public sealed class UpdateSelectorTests
         };
         var candidates = updates
             .Select(x => new NugetUpdateCandidate(
-                new NugetDependency(new NugetFile(x.FilePath, ENugetFileType.Csproj), new NugetPackageVersion(x.Package.Name, "1.0.0"), [NugetTargetFramework.Any]),
+                new NugetDependency(new NugetFile(x.FilePath, ENugetFileType.Csproj), new NugetPackageVersion(x.Package.Name, "1.0.0"), [NugetTargetFramework.Any]) { DeclarationIndex = x.DeclarationIndex },
                 new PossiblePackageVersion(
                     new PackageVersionWithDependencySets(x.Package.Version)
                     {
@@ -712,6 +741,7 @@ public sealed class UpdateSelectorTests
 
     private sealed record Update(
         string FilePath,
-        Package Package
+        Package Package,
+        int DeclarationIndex = 0
     );
 }
