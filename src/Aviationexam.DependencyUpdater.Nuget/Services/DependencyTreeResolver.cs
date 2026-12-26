@@ -23,8 +23,8 @@ public sealed class DependencyTreeResolver(
 )
 {
     /// <returns>
-    /// The context in which each unconditional central version also has the target frameworks that reach it transitively,
-    /// and <see cref="NugetTargetFramework.Any"/>, because an update can bring the package to another target framework.
+    /// The context in which central versions also have the target frameworks that reach them transitively.
+    /// Unconditional versions also have <see cref="NugetTargetFramework.Any"/>, because an update can reach another framework.
     /// </returns>
     public async Task<NugetUpdaterContext> ResolveTargetFrameworksAsync(
         NugetUpdaterContext context,
@@ -33,7 +33,7 @@ public sealed class DependencyTreeResolver(
         CancellationToken cancellationToken
     )
     {
-        if (!context.Dependencies.Any(IsUnconditionalCentralVersion))
+        if (!context.Dependencies.Any(IsCentralVersion))
         {
             return context;
         }
@@ -44,27 +44,41 @@ public sealed class DependencyTreeResolver(
         {
             Dependencies =
             [
-                .. context.Dependencies.Select(x => IsUnconditionalCentralVersion(x)
-                    ? x with
-                    {
-                        TargetFrameworks =
-                        [
-                            .. x.TargetFrameworks
-                                .Union(reachedTargetFrameworks.GetValueOrDefault(PackageDeclaration.Create(x)) ?? [])
-                                .Where(y => y != NugetTargetFramework.Any)
-                                .OrderBy(y => y.TargetFramework, StringComparer.Ordinal),
-                            NugetTargetFramework.Any,
-                        ],
-                    }
-                    : x
-                ),
+                .. context.Dependencies.Select(MergeTargetFrameworks),
             ],
         };
+
+        NugetDependency MergeTargetFrameworks(NugetDependency dependency)
+        {
+            if (!IsCentralVersion(dependency))
+            {
+                return dependency;
+            }
+
+            var reached = reachedTargetFrameworks.GetValueOrDefault(PackageDeclaration.Create(dependency)) ?? [];
+            var unconditional = IsUnconditionalCentralVersion(dependency);
+            var removeFallback = unconditional || reached.Any(x => x != NugetTargetFramework.Any);
+            return dependency with
+            {
+                TargetFrameworks =
+                [
+                    .. dependency.TargetFrameworks
+                        .Union(reached)
+                        .Where(x => !removeFallback || x != NugetTargetFramework.Any)
+                        .OrderBy(x => x.TargetFramework, StringComparer.Ordinal),
+                    .. unconditional ? [NugetTargetFramework.Any] : Array.Empty<NugetTargetFramework>(),
+                ],
+            };
+        }
     }
 
-    private static bool IsUnconditionalCentralVersion(NugetDependency dependency) =>
+    private static bool IsCentralVersion(NugetDependency dependency) =>
         dependency.NugetFile.Type is ENugetFileType.DirectoryPackagesProps
-        && dependency.NugetPackage is NugetPackageVersion { Condition: null or "" };
+        && dependency.NugetPackage is NugetPackageVersion;
+
+    private static bool IsUnconditionalCentralVersion(NugetDependency dependency) =>
+        dependency.NugetPackage is NugetPackageVersion { Condition: null or "" }
+        && dependency.DeclarationConditions is null or { Count: 0 };
 
     private async Task<IReadOnlyDictionary<PackageDeclaration, HashSet<NugetTargetFramework>>> WalkTreesAsync(
         NugetUpdaterContext context,

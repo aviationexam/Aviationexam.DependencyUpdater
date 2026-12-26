@@ -315,6 +315,60 @@ public sealed class UpdateSelectionTests
     }
 
     [Fact]
+    public async Task ConditionalCentralTransitivePin_MustSupportEveryFrameworkThatReachesIt()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [new DependencySet(NetStandard20, [])] },
+            { A15, [new DependencySet(NetStandard20, [])] },
+            { A2, [new DependencySet(Net100, [])] },
+            { C1, [new DependencySet(NetStandard20, [AtLeast(A1)])] },
+        };
+        var condition = $"'$(TargetFramework)' == '{Net100}' Or '$(TargetFramework)' == '{Net80}'";
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1, condition), CentralVersion(C1, condition)),
+            ["Project.csproj"] = Project($"{Net80};{Net100}", C1),
+        });
+
+        // Act
+        var candidates = await SelectCandidatesAsync(feed, ignoreEntries: [], context);
+
+        // Assert
+        var candidate = Assert.Single(candidates);
+        Assert.Equal(A15.Version, new PackageVersion(candidate.PossiblePackageVersion.PackageVersion));
+        Assert.Equal(
+            [new NugetTargetFramework(Net100), new NugetTargetFramework(Net80)],
+            candidate.NugetDependency.TargetFrameworks
+        );
+    }
+
+    [Fact]
+    public async Task ConditionalCentralTransitivePin_NotReached_PreservesFallbackFramework()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed { { C1, [] } };
+        var condition = $"'$(TargetFramework)' == '{Net100}' Or '$(TargetFramework)' == '{Net80}'";
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1, condition), CentralVersion(C1, condition)),
+            ["Project.csproj"] = Project($"{Net80};{Net100}", C1),
+        });
+        var resolver = new DependencyTreeResolver(feed, new TargetFrameworksResolver(), NullLogger<DependencyTreeResolver>.Instance);
+
+        // Act
+        var result = await resolver.ResolveTargetFrameworksAsync(
+            context, new Dictionary<NugetSource, NugetSourceRepository>(),
+            new CachingConfiguration { MaxCacheAge = null }, TestContext.Current.CancellationToken
+        );
+
+        // Assert
+        var pin = Assert.Single(result.Dependencies, x => x.NugetPackage.GetPackageName() == A1.Name);
+        Assert.Equal([NugetTargetFramework.Any], pin.TargetFrameworks);
+    }
+
+    [Fact]
     public async Task DependenciesOfOnePackageCannotBeRead_ChecksOtherPackages()
     {
         // Arrange
