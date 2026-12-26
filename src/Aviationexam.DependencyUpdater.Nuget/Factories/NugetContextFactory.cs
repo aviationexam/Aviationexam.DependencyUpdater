@@ -6,7 +6,6 @@ using Aviationexam.DependencyUpdater.Nuget.Parsers;
 using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Services;
 using Microsoft.Extensions.Logging;
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using ZLinq;
@@ -44,18 +43,13 @@ public sealed class NugetContextFactory(
             .SelectMany(x => dotnetToolsParser.Parse(repositoryConfig.RepositoryPath, x, defaultTargetFrameworks))
             .ToList();
 
-        var projectEvaluator = new ProjectEvaluator(fileSystem, projectEvaluatorLogger, repositoryConfig.RepositoryPath);
-        var projects = csprojFiles
-            .AsValueEnumerable()
-            .SelectMany(x => projectEvaluator.Evaluate(x.RelativePath, defaultTargetFrameworks))
-            .ToList();
-        var declarationTargetFrameworks = GetDeclarationTargetFrameworks(projects);
+        var projectGraph = CreateProjectGraph(csprojFiles, repositoryConfig, defaultTargetFrameworks);
 
         var dependencies = nugetFinder.GetDirectoryPackagesPropsFiles(repositoryConfig)
             .AsValueEnumerable()
             .SelectMany(x => nugetDirectoryPackagesPropsParser.Parse(repositoryConfig.RepositoryPath, x, [NugetTargetFramework.Any]))
             .Concat(csprojDependencies.AsValueEnumerable().Where(x => x.NugetPackage is NugetPackageReference { VersionRange: not null }))
-            .Select(x => x with { TargetFrameworks = declarationTargetFrameworks.GetValueOrDefault(PackageDeclaration.Create(x)) ?? x.TargetFrameworks })
+            .Select(x => projectGraph.GetTargetFrameworks(PackageDeclaration.Create(x)) is { Count: > 0 } targetFrameworks ? x with { TargetFrameworks = targetFrameworks } : x)
             .Select(x => x.TargetFrameworks.Count == 0 ? x with { TargetFrameworks = defaultTargetFrameworks } : x)
             .Distinct()
             .Concat(dotnetToolsDependencies)
@@ -66,24 +60,39 @@ public sealed class NugetContextFactory(
             dependencies
         )
         {
-            Projects = projects,
+            ProjectGraph = projectGraph,
         };
     }
 
-    /// <summary>
-    /// Gets the target frameworks in which projects reference the version set by each declaration.
-    /// </summary>
-    private static IReadOnlyDictionary<PackageDeclaration, IReadOnlyCollection<NugetTargetFramework>> GetDeclarationTargetFrameworks(
-        IReadOnlyCollection<EvaluatedProject> projects
-    ) => projects
-        .SelectMany(x => x.Packages.Values
-            .Where(package => package.IsReferenced)
-            .SelectMany(package => package.Declarations)
-            .Select(declaration => (Declaration: declaration, x.Context.TargetFramework))
-        )
-        .GroupBy(x => x.Declaration, x => x.TargetFramework)
-        .ToDictionary(
-            x => x.Key,
-            IReadOnlyCollection<NugetTargetFramework> (x) => [.. x.Distinct().Order(StringComparer.Ordinal).Select(targetFramework => new NugetTargetFramework(targetFramework))]
-        );
+    private ProjectGraph CreateProjectGraph(
+        IReadOnlyCollection<NugetFile> csprojFiles,
+        RepositoryConfig repositoryConfig,
+        IReadOnlyCollection<NugetTargetFramework> defaultTargetFrameworks
+    )
+    {
+        var projectEvaluator = new ProjectEvaluator(fileSystem, projectEvaluatorLogger, repositoryConfig.RepositoryPath);
+        var projects = new List<EvaluatedProject>();
+        var visitedProjects = new HashSet<string>();
+        var projectPaths = new Queue<string>(csprojFiles.Select(x => x.RelativePath));
+
+        while (projectPaths.TryDequeue(out var projectPath))
+        {
+            if (!visitedProjects.Add(projectPath))
+            {
+                continue;
+            }
+
+            foreach (var project in projectEvaluator.Evaluate(projectPath, defaultTargetFrameworks))
+            {
+                projects.Add(project);
+
+                foreach (var projectReference in project.ProjectReferences)
+                {
+                    projectPaths.Enqueue(projectReference.ProjectPath);
+                }
+            }
+        }
+
+        return new ProjectGraph(projects);
+    }
 }

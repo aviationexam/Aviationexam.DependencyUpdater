@@ -81,10 +81,10 @@ public sealed class DependencyTreeResolver(
             CancellationToken = cancellationToken,
         };
 
-        var level = context.Projects
+        var level = context.ProjectGraph.Nodes
             .SelectMany(project => project.Packages.Values
-                .Where(x => x.IsReferenced)
-                .SelectMany(x => x.PossiblePackages)
+                .Where(x => x.Package.IsReferenced)
+                .SelectMany(x => x.Package.PossiblePackages)
                 .Select(x => new TreeNode(project, new Package(x.Name, x.Version)))
             )
             .ToHashSet();
@@ -114,7 +114,7 @@ public sealed class DependencyTreeResolver(
 
                 foreach (var dependency in dependencies)
                 {
-                    if (!project.Packages.TryGetValue(dependency.Id, out var declaredPackage))
+                    if (!project.Packages.TryGetValue(dependency.Id, out var restoredPackage))
                     {
                         if (dependency.MinVersion is { } minVersion)
                         {
@@ -123,6 +123,8 @@ public sealed class DependencyTreeResolver(
 
                         continue;
                     }
+
+                    var declaredPackage = restoredPackage.Package;
 
                     // The walk already starts from the versions of direct references
                     if (declaredPackage.IsReferenced)
@@ -183,5 +185,5 @@ public sealed class DependencyTreeResolver(
         }
     }
 
-    private sealed record TreeNode(EvaluatedProject Project, Package Package);
+    private sealed record TreeNode(ProjectNode Project, Package Package);
 }

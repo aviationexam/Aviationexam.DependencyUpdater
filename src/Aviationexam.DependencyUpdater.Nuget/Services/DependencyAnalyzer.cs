@@ -76,7 +76,6 @@ public sealed class DependencyAnalyzer(
 
         return new DependencyAnalysisResult(
             possiblePackageVersionsResult.DependencyToUpdate,
-            possiblePackageVersionsResult.CurrentPackageVersions,
             packageFlags
         );
     }

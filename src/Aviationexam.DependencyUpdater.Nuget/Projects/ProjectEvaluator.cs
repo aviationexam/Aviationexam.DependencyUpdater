@@ -73,6 +73,7 @@ public sealed partial class ProjectEvaluator(
 
         var references = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
         var centralVersions = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
+        var projectReferences = new Dictionary<string, ProjectReference>();
 
         foreach (var item in items)
         {
@@ -85,6 +86,9 @@ public sealed partial class ProjectEvaluator(
                     break;
                 case "PackageVersion":
                     ApplyPackageItem(centralVersions, item, properties);
+                    break;
+                case "ProjectReference":
+                    ApplyProjectReference(projectReferences, item, context.ProjectPath, properties);
                     break;
             }
         }
@@ -99,9 +103,10 @@ public sealed partial class ProjectEvaluator(
         foreach (var (name, possibleReferences) in references)
         {
             AddPackage(possibleReferences
-                .SelectMany(reference => reference.Version is null ? centralVersions.GetValueOrDefault(name, []) : [reference])
-                .Where(x => x.Version is not null)
-                .Select(x => new ProjectPackage(name, x.Version!, x.Declaration, IsReferenced: true))
+                .SelectMany(reference => (reference.Version is null ? centralVersions.GetValueOrDefault(name, []) : [reference])
+                    .Where(x => x.Version is not null)
+                    .Select(x => new ProjectPackage(name, x.Version!, x.Declaration, IsReferenced: true, reference.IsPrivate))
+                )
             );
         }
 
@@ -116,7 +121,7 @@ public sealed partial class ProjectEvaluator(
             }
         }
 
-        return new EvaluatedProject(context, packages);
+        return new EvaluatedProject(context, packages, [.. projectReferences.Values.Where(x => !x.IsBuildOnly)]);
 
         void AddPackage(IEnumerable<ProjectPackage> possiblePackages)
         {
@@ -126,6 +131,112 @@ public sealed partial class ProjectEvaluator(
             }
         }
     }
+
+    private void ApplyProjectReference(
+        Dictionary<string, ProjectReference> projectReferences,
+        EvaluatedItem item,
+        string projectPath,
+        IReadOnlyDictionary<string, string> properties
+    )
+    {
+        // NuGet does not restore a project that is referenced only for build order
+        bool? isBuildOnly = GetMetadata(item, "ReferenceOutputAssembly", properties) is { } value
+            ? string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)
+            : null;
+        var isPrivate = HasPrivateAssets(item, properties);
+
+        foreach (var includedPath in GetProjectPaths(item, "Include", projectPath, properties).Except(GetProjectPaths(item, "Exclude", projectPath, properties)))
+        {
+            if (fileSystem.Exists(GetFullPath(includedPath)))
+            {
+                projectReferences[includedPath] = new ProjectReference(includedPath, isPrivate ?? false, isBuildOnly ?? false);
+            }
+            else
+            {
+                ReportUnsupported(includedPath, projectPath);
+            }
+        }
+
+        foreach (var updatedPath in GetProjectPaths(item, "Update", projectPath, properties))
+        {
+            if (projectReferences.TryGetValue(updatedPath, out var reference))
+            {
+                projectReferences[updatedPath] = reference with
+                {
+                    IsPrivate = isPrivate ?? reference.IsPrivate,
+                    IsBuildOnly = isBuildOnly ?? reference.IsBuildOnly,
+                };
+            }
+        }
+
+        foreach (var removedPath in GetProjectPaths(item, "Remove", projectPath, properties))
+        {
+            projectReferences.Remove(removedPath);
+        }
+    }
+
+    /// <summary>
+    /// Gets the project files named by an item. Their paths are relative to the project, even when the item comes from an imported file.
+    /// </summary>
+    private IReadOnlyCollection<string> GetProjectPaths(
+        EvaluatedItem item,
+        string attributeName,
+        string projectPath,
+        IReadOnlyDictionary<string, string> properties
+    )
+    {
+        var paths = new List<string>();
+
+        foreach (var itemName in GetItemNames(item, attributeName, properties))
+        {
+            if (GetRepositoryPath(itemName, Path.GetDirectoryName(projectPath)!) is not { } path)
+            {
+                ReportUnsupported(itemName, item.FilePath);
+            }
+            else if (path.Contains('*', StringComparison.Ordinal))
+            {
+                paths.AddRange(FindProjects(path));
+            }
+            else
+            {
+                paths.Add(path);
+            }
+        }
+
+        return paths;
+    }
+
+    private IEnumerable<string> FindProjects(string pattern)
+    {
+        pattern = pattern.Replace(Path.DirectorySeparatorChar, '/');
+
+        var directory = pattern[..(pattern[..pattern.IndexOf('*', StringComparison.Ordinal)].LastIndexOf('/') + 1)];
+        var expression = Regex.Escape(pattern)
+            .Replace(@"\*\*/", "(.*/)?", StringComparison.Ordinal)
+            .Replace(@"\*", "[^/]*", StringComparison.Ordinal);
+
+        try
+        {
+            return
+            [
+                .. fileSystem
+                    .EnumerateFiles(GetFullPath(directory), "*.csproj", new EnumerationOptions { RecurseSubdirectories = true })
+                    .Select(x => Path.GetRelativePath(_repositoryPath, x))
+                    .Where(x => Regex.IsMatch(
+                        x.Replace(Path.DirectorySeparatorChar, '/'), $"^{expression}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)
+                    )),
+            ];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return [];
+        }
+    }
+
+    /// <returns>Null when the item does not set the metadata.</returns>
+    private bool? HasPrivateAssets(EvaluatedItem item, IReadOnlyDictionary<string, string> properties) => GetMetadata(item, "PrivateAssets", properties)
+        ?.Split(';', StringSplitOptions.TrimEntries)
+        .Contains("all", StringComparer.OrdinalIgnoreCase);
 
     /// <param name="items">The items of each package that can apply. Only the last one can be certain.</param>
     /// <param name="item">The item to apply</param>
@@ -138,6 +249,8 @@ public sealed partial class ProjectEvaluator(
     {
         var versionOverride = ParseVersion(GetMetadata(item, "VersionOverride", properties), item.FilePath);
         var version = versionOverride ?? ParseVersion(GetMetadata(item, "Version", properties), item.FilePath);
+
+        var isPrivate = HasPrivateAssets(item, properties);
 
         foreach (var includedName in GetItemNames(item, "Include", properties))
         {
@@ -152,6 +265,7 @@ public sealed partial class ProjectEvaluator(
                     new PackageItem(
                         version,
                         versionOverride is null && item.Element.Attribute("Version") is not null ? _declarations[item.Element] : null,
+                        isPrivate ?? item.Element.Name.LocalName is "GlobalPackageReference",
                         item.IsCertain
                     ),
                 ];
@@ -160,9 +274,17 @@ public sealed partial class ProjectEvaluator(
 
         foreach (var updatedName in GetItemNames(item, "Update", properties))
         {
-            if (version is not null && items.TryGetValue(updatedName, out var possibleItems))
+            if (items.TryGetValue(updatedName, out var possibleItems))
             {
-                items[updatedName] = [.. possibleItems.Select(x => x with { Version = version, Declaration = null })];
+                items[updatedName] =
+                [
+                    .. possibleItems.Select(x => x with
+                    {
+                        Version = version ?? x.Version,
+                        Declaration = version is null ? x.Declaration : null,
+                        IsPrivate = isPrivate ?? x.IsPrivate,
+                    }),
+                ];
             }
         }
 
@@ -190,7 +312,7 @@ public sealed partial class ProjectEvaluator(
     }
 
     private static bool IsSupportedItem(XElement element) =>
-        element.Name.LocalName is "PackageReference" or "GlobalPackageReference" or "PackageVersion";
+        element.Name.LocalName is "PackageReference" or "GlobalPackageReference" or "PackageVersion" or "ProjectReference";
 
     private static IReadOnlyCollection<string> GetItemNames(
         EvaluatedItem item,
@@ -605,6 +727,7 @@ public sealed partial class ProjectEvaluator(
     private sealed record PackageItem(
         PackageVersion? Version,
         PackageDeclaration? Declaration,
+        bool IsPrivate,
         bool IsCertain
     );
 }
