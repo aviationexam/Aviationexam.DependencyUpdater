@@ -99,8 +99,7 @@ public sealed class DependencyVersionsFetcher(
                 {
                     packageMetadataMap.Add(EPackageSource.Default, defaultSourcePackageMetadata);
                 }
-
-                if (sourceRepository.FallbackSourceRepository is { } fallbackSourceRepository)
+                else if (sourceRepository.FallbackSourceRepository is { } fallbackSourceRepository)
                 {
                     var fallbackSourcePackageMetadata = await nugetVersionFetcher.FetchPackageMetadataAsync(
                         fallbackSourceRepository,
