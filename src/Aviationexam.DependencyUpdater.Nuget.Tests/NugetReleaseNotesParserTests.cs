@@ -88,7 +88,7 @@ public class NugetReleaseNotesParserTests
     }
 
     [Fact]
-    public void ParseRegistrationIndex_FifteenExternalPages_ReturnsOnlyOverlappingPage()
+    public void ParseRegistrationIndex_FifteenExternalPages_ReturnsOnlyOverlappingPages()
     {
         // Arrange
         var pages = Enumerable.Range(1, 15).Select(major =>
@@ -100,6 +100,9 @@ public class NugetReleaseNotesParserTests
 
         // Assert
         Assert.Equal("https://feed/page/8", Assert.Single(result.ExternalPageUrls));
+
+        var spanningPages = NugetReleaseNotesParser.ParseRegistrationIndex(ToStream(json), NuGetVersion.Parse("6.9.0"), NuGetVersion.Parse("8.0.0"));
+        Assert.Equal(["https://feed/page/7", "https://feed/page/8"], spanningPages.ExternalPageUrls);
     }
 
     [Theory]
