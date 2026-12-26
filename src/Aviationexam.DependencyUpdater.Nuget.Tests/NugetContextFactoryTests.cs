@@ -1,5 +1,4 @@
 using Aviationexam.DependencyUpdater.Common;
-using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Factories;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
@@ -8,9 +7,10 @@ using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Services;
 using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
+using NuGet.Versioning;
 using System.Collections.Generic;
-using System.Linq;
 using Xunit;
+using static Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure.TestPackages;
 using static Aviationexam.DependencyUpdater.Nuget.Tests.Projects.ProjectEvaluatorTests;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Tests;
@@ -33,7 +33,13 @@ public sealed class NugetContextFactoryTests
         var dependencies = GetDependencies(fileSystem);
 
         // Assert
-        Assert.Equal(["A 1.0.0: netstandard2.0", "A 2.0.0: net10.0"], dependencies);
+        Assert.Equal(
+            [
+                new(CentralVersionsFile("legacy/Directory.Packages.props"), new NugetPackageVersion("A", "1.0.0"), [new(NetStandard20)]),
+                new(CentralVersionsFile("modern/Directory.Packages.props"), new NugetPackageVersion("A", "2.0.0"), [new(Net100)]),
+            ],
+            dependencies
+        );
     }
 
     [Fact]
@@ -56,7 +62,13 @@ public sealed class NugetContextFactoryTests
         var dependencies = GetDependencies(fileSystem);
 
         // Assert
-        Assert.Equal(["A 10.0.0: net10.0;net8.0", "A 8.0.0: netstandard2.0"], dependencies);
+        Assert.Equal(
+            [
+                new(CentralVersionsFile("Directory.Packages.props"), new NugetPackageVersion("A", "10.0.0"), [new(Net100), new(Net80)]),
+                new(CentralVersionsFile("Directory.Packages.props"), new NugetPackageVersion("A", "8.0.0"), [new(NetStandard20)]) { DeclarationIndex = 1 },
+            ],
+            dependencies
+        );
     }
 
     [Fact]
@@ -74,15 +86,23 @@ public sealed class NugetContextFactoryTests
         var dependencies = GetDependencies(fileSystem);
 
         // Assert
-        Assert.Equal(["A 2.0.0: any", "A 1.0.0: net10.0"], dependencies);
+        Assert.Equal(
+            [
+                new(CentralVersionsFile("unused/Directory.Packages.props"), new NugetPackageVersion("A", "2.0.0"), [NugetTargetFramework.Any]),
+                new(CentralVersionsFile("used/Directory.Packages.props"), new NugetPackageVersion("A", "1.0.0"), [new(Net100)]),
+            ],
+            dependencies
+        );
     }
 
     [Theory]
-    [InlineData("HasTrailingSlash('shared')", "net10.0", "net10.0")]
-    [InlineData("'$(Configuration)' == 'Release'", "net10.0", "net10.0")]
-    [InlineData("'$(TargetFramework)' == 'net10.0'", "net10.0", "any")]
-    [InlineData("'$(TargetFramework)' == 'net8.0'", "net8.0", "net10.0")]
-    public void CreateContext_AlternativeDeclarations_UseTargetFrameworksOfPossibleOnes(string condition, string firstTargetFramework, string secondTargetFramework)
+    [InlineData("HasTrailingSlash('shared')", null, "net10.0", "net10.0")]
+    [InlineData("'$(Configuration)' == 'Release'", null, "net10.0", "net10.0")]
+    [InlineData("'$(TargetFramework)' == 'net10.0'", "net10.0", "net10.0", "any")]
+    [InlineData("'$(TargetFramework)' == 'net8.0'", "net8.0", "net8.0", "net10.0")]
+    public void CreateContext_AlternativeDeclarations_UseTargetFrameworksOfPossibleOnes(
+        string condition, string? firstCondition, string firstTargetFramework, string secondTargetFramework
+    )
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
@@ -103,7 +123,13 @@ public sealed class NugetContextFactoryTests
         var dependencies = GetDependencies(fileSystem);
 
         // Assert
-        Assert.Equal([$"A 1.0.0: {firstTargetFramework}", $"A 2.0.0: {secondTargetFramework}"], dependencies);
+        Assert.Equal(
+            [
+                new(CentralVersionsFile("Directory.Packages.props"), new NugetPackageVersion("A", "1.0.0", firstCondition), [new(firstTargetFramework)]),
+                new(CentralVersionsFile("Directory.Packages.props"), new NugetPackageVersion("A", "2.0.0"), [new(secondTargetFramework)]) { DeclarationIndex = 1 },
+            ],
+            dependencies
+        );
     }
 
     [Fact]
@@ -119,10 +145,17 @@ public sealed class NugetContextFactoryTests
         var dependencies = GetDependencies(fileSystem);
 
         // Assert
-        Assert.Equal(["B 1.0.0: net10.0"], dependencies);
+        Assert.Equal(
+            [
+                new(new NugetFile("App.csproj", ENugetFileType.Csproj), new NugetPackageReference("B", VersionRange.Parse("1.0.0")), [new(Net100)]),
+            ],
+            dependencies
+        );
     }
 
-    private static IEnumerable<string> GetDependencies(InMemoryFileSystem fileSystem)
+    private static NugetFile CentralVersionsFile(string path) => new(path, ENugetFileType.DirectoryPackagesProps);
+
+    private static IReadOnlyCollection<NugetDependency> GetDependencies(InMemoryFileSystem fileSystem)
     {
         var conditionResolver = new ConditionalTargetFrameworkResolver(NullLogger<ConditionalTargetFrameworkResolver>.Instance);
         var factory = new NugetContextFactory(
@@ -140,7 +173,6 @@ public sealed class NugetContextFactoryTests
                 new RepositoryConfig { RepositoryPath = InMemoryFileSystem.RepositoryPath, SubdirectoryPath = null, SourceBranchName = "main" },
                 [new NugetTargetFramework("net9.0")]
             )
-            .Dependencies
-            .Select(x => $"{x.NugetPackage.GetPackageName()} {x.NugetPackage.GetVersion()!.GetSerializedVersion()}: {string.Join(';', x.TargetFrameworks.Select(targetFramework => targetFramework.TargetFramework))}");
+            .Dependencies;
     }
 }

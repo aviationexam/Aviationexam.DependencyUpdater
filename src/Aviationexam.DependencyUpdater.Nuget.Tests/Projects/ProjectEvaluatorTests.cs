@@ -1,3 +1,4 @@
+using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure;
@@ -5,12 +6,20 @@ using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using static Aviationexam.DependencyUpdater.Nuget.Tests.Infrastructure.TestPackages;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Tests.Projects;
 
 public sealed class ProjectEvaluatorTests
 {
     private const string ProjectPath = "src/App/App.csproj";
+
+    private static readonly Package A1 = Package("A", 1, 0, 0);
+    private static readonly Package A2 = Package("A", 2, 0, 0);
+    private static readonly Package A8 = Package("A", 8, 0, 0);
+    private static readonly Package A10 = Package("A", 10, 0, 0);
+    private static readonly Package B1 = Package("B", 1, 0, 0);
+    private static readonly Package C1 = Package("C", 1, 0, 0);
 
     [Fact]
     public void Evaluate_TargetFrameworkFromDirectoryBuildProps_IsInherited()
@@ -32,7 +41,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["netstandard2.0: A 1.0.0", "net10.0: A 1.0.0"], packages);
+        Assert.Equal([new(NetStandard20, A1), new(Net100, A1)], packages);
     }
 
     [Fact]
@@ -48,7 +57,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net9.0: A 1.0.0"], packages);
+        Assert.Equal([new("net9.0", A1)], packages);
     }
 
     [Fact]
@@ -66,7 +75,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net10.0: A 2.0.0"], packages);
+        Assert.Equal([new(Net100, A2)], packages);
     }
 
     [Fact]
@@ -88,7 +97,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net8.0: A 8.0.0", "net9.0: A 10.0.0", "net10.0: A 10.0.0"], packages);
+        Assert.Equal([new(Net80, A8), new("net9.0", A10), new(Net100, A10)], packages);
     }
 
     [Fact]
@@ -110,7 +119,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net8.0: A 8.0.0 (fixed)", "net10.0: A 10.0.0"], packages);
+        Assert.Equal([new(Net80, A8, IsEditable: false), new(Net100, A10)], packages);
     }
 
     [Fact]
@@ -127,13 +136,18 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net10.0: A 2.0.0 (fixed)"], packages);
+        Assert.Equal([new(Net100, A2, IsEditable: false)], packages);
     }
 
+    public static TheoryData<string, EvaluatedPackage[]> TransitivePinningData() => new()
+    {
+        { "true", [new(Net100, A1), new(Net100, B1, IsReferenced: false)] },
+        { "false", [new(Net100, A1)] },
+    };
+
     [Theory]
-    [InlineData("true", new[] { "net10.0: A 1.0.0", "net10.0: B 1.0.0 (transitive)" })]
-    [InlineData("false", new[] { "net10.0: A 1.0.0" })]
-    public void Evaluate_UnreferencedCentralVersion_AppliesOnlyWithTransitivePinning(string transitivePinning, string[] expected)
+    [MemberData(nameof(TransitivePinningData))]
+    public void Evaluate_UnreferencedCentralVersion_AppliesOnlyWithTransitivePinning(string transitivePinning, EvaluatedPackage[] expected)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
@@ -174,19 +188,24 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net10.0: A 1.0.0"], packages);
+        Assert.Equal([new(Net100, A1)], packages);
     }
 
+    public static TheoryData<string, EvaluatedPackage[]> PackageItemsData() => new()
+    {
+        { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" />""", [] },
+        { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="B" Version="2.0.0" /><PackageReference Remove="A;B" />""", [] },
+        { """<PackageReference Include="$(PackageName)" Version="1.0.0" />""", [new(Net100, Package("Named", 1, 0, 0))] },
+        { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="A" Version="2.0.0" />""", [new(Net100, A1)] },
+        { """<GlobalPackageReference Include="A" Version="1.0.0" />""", [new(Net100, A1)] },
+        { """<PackageReference Include="A" Version="1.0.0" Condition="Unsupported('x')" />""", [new(Net100, A1)] },
+        { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" Condition="Unsupported('x')" />""", [new(Net100, A1)] },
+        { """<PackageReference Include="A"><Version>1.0.0</Version><Version Condition="'$(TargetFramework)' == 'net8.0'">2.0.0</Version></PackageReference>""", [new(Net100, A1, IsEditable: false)] },
+    };
+
     [Theory]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" />""", new string[0])]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="B" Version="2.0.0" /><PackageReference Remove="A;B" />""", new string[0])]
-    [InlineData("""<PackageReference Include="$(PackageName)" Version="1.0.0" />""", new[] { "net10.0: Named 1.0.0" })]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="A" Version="2.0.0" />""", new[] { "net10.0: A 1.0.0" })]
-    [InlineData("""<GlobalPackageReference Include="A" Version="1.0.0" />""", new[] { "net10.0: A 1.0.0" })]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0" Condition="Unsupported('x')" />""", new[] { "net10.0: A 1.0.0" })]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" Condition="Unsupported('x')" />""", new[] { "net10.0: A 1.0.0" })]
-    [InlineData("""<PackageReference Include="A"><Version>1.0.0</Version><Version Condition="'$(TargetFramework)' == 'net8.0'">2.0.0</Version></PackageReference>""", new[] { "net10.0: A 1.0.0 (fixed)" })]
-    public void Evaluate_PackageItems_AreAppliedLikeInMsBuild(string items, string[] expected)
+    [MemberData(nameof(PackageItemsData))]
+    public void Evaluate_PackageItems_AreAppliedLikeInMsBuild(string items, EvaluatedPackage[] expected)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
@@ -217,7 +236,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal([$"{expectedTargetFramework}: A 1.0.0"], packages);
+        Assert.Equal([new(expectedTargetFramework, A1)], packages);
     }
 
     [Theory]
@@ -247,7 +266,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal([$"{expectedTargetFramework}: A 1.0.0"], packages);
+        Assert.Equal([new(expectedTargetFramework, A1)], packages);
     }
 
     [Fact]
@@ -269,7 +288,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net10.0: A 1.0.0"], packages);
+        Assert.Equal([new(Net100, A1)], packages);
     }
 
     [Theory]
@@ -295,14 +314,19 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal([$"{targetFramework}: {expectedPackage} 1.0.0"], packages);
+        Assert.Equal([new(targetFramework, Package(expectedPackage, 1, 0, 0))], packages);
     }
 
+    public static TheoryData<string, EvaluatedPackage[]> CentralVersionsFileData() => new()
+    {
+        { "<DirectoryPackagesPropsPath>$(MSBuildThisFileDirectory)eng/Versions.props</DirectoryPackagesPropsPath>", [new(Net100, A2)] },
+        { "<ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>", [] },
+        { "", [new(Net100, A1)] },
+    };
+
     [Theory]
-    [InlineData("<DirectoryPackagesPropsPath>$(MSBuildThisFileDirectory)eng/Versions.props</DirectoryPackagesPropsPath>", new[] { "net10.0: A 2.0.0" })]
-    [InlineData("<ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>", new string[0])]
-    [InlineData("", new[] { "net10.0: A 1.0.0" })]
-    public void Evaluate_DirectoryBuildProps_SelectsCentralVersionsFile(string properties, string[] expected)
+    [MemberData(nameof(CentralVersionsFileData))]
+    public void Evaluate_DirectoryBuildProps_SelectsCentralVersionsFile(string properties, EvaluatedPackage[] expected)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
@@ -357,15 +381,20 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net472: A 1.0.0", "net472: C 1.0.0", "net10.0: B 1.0.0"], packages);
+        Assert.Equal([new("net472", A1), new("net472", C1), new(Net100, B1)], packages);
     }
 
+    public static TheoryData<string, EvaluatedPackage[]> UncertainImportData() => new()
+    {
+        { "HasTrailingSlash('shared')", [new(Net100, A1), new(Net100, B1)] },
+        { "'$(Configuration)' == 'Release'", [new(Net100, A1), new(Net100, B1)] },
+        { "'$(Configuration)' == 'Other'", [new(Net100, A1)] },
+        { "'$(Configuration)' != ''", [new(Net100, B1)] },
+    };
+
     [Theory]
-    [InlineData("HasTrailingSlash('shared')", new[] { "net10.0: A 1.0.0", "net10.0: B 1.0.0" })]
-    [InlineData("'$(Configuration)' == 'Release'", new[] { "net10.0: A 1.0.0", "net10.0: B 1.0.0" })]
-    [InlineData("'$(Configuration)' == 'Other'", new[] { "net10.0: A 1.0.0" })]
-    [InlineData("'$(Configuration)' != ''", new[] { "net10.0: B 1.0.0" })]
-    public void Evaluate_ImportThatMayNotApply_OnlyAddsPackages(string condition, string[] expected)
+    [MemberData(nameof(UncertainImportData))]
+    public void Evaluate_ImportThatMayNotApply_OnlyAddsPackages(string condition, EvaluatedPackage[] expected)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
@@ -397,7 +426,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net10.0: A 1.0.0"], packages);
+        Assert.Equal([new(Net100, A1)], packages);
     }
 
     [Theory]
@@ -420,7 +449,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(isKept ? ["net10.0: A 1.0.0"] : [], packages);
+        Assert.Equal(isKept ? [new(Net100, A1)] : [], packages);
     }
 
     [Fact]
@@ -444,7 +473,7 @@ public sealed class ProjectEvaluatorTests
         var packages = Evaluate(fileSystem);
 
         // Assert
-        Assert.Equal(["net10.0: A 1.0.0", "net10.0: B 1.0.0"], packages);
+        Assert.Equal([new(Net100, A1), new(Net100, B1)], packages);
     }
 
     internal static string Project(string targetFrameworks, string items) =>
@@ -453,11 +482,21 @@ public sealed class ProjectEvaluatorTests
     internal static string CentralVersions(string items) =>
         $"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
 
-    private static IEnumerable<string> Evaluate(InMemoryFileSystem fileSystem) => new ProjectEvaluator(
+    private static IEnumerable<EvaluatedPackage> Evaluate(InMemoryFileSystem fileSystem) => new ProjectEvaluator(
             fileSystem, NullLogger<ProjectEvaluator>.Instance, InMemoryFileSystem.RepositoryPath
         )
         .Evaluate(ProjectPath, [new NugetTargetFramework("net9.0")])
-        .SelectMany(x => x.Packages.Values.Select(package =>
-            $"{x.Context.TargetFramework}: {package.Name} {package.Version.GetSerializedVersion()}{(package.IsReferenced ? "" : " (transitive)")}{(package.Declaration is null ? " (fixed)" : "")}"
-        ));
+        .SelectMany(x => x.Packages.Values.Select(package => new EvaluatedPackage(
+            x.Context.TargetFramework,
+            new Package(package.Name, package.Version),
+            package.IsReferenced,
+            IsEditable: package.Declaration is not null
+        )));
+
+    public sealed record EvaluatedPackage(
+        string TargetFramework,
+        Package Package,
+        bool IsReferenced = true,
+        bool IsEditable = true
+    );
 }
