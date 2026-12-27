@@ -639,7 +639,7 @@ public sealed class UpdateSelectionTests
     }
 
     [Fact]
-    public async Task CentralVersionReachedThroughProjectReference_UsesTargetFrameworksOfBothProjects()
+    public async Task CentralVersionReachedThroughProjectReference_UsesTargetFrameworksOfBothProjectsAsync()
     {
         // Arrange
         var feed = new InMemoryPackageFeed

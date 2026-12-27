@@ -29,6 +29,7 @@ public sealed class ProjectGraphTests
     [InlineData(false)]
     public void GetVersion_SiblingProjects_UsesHighestVersion(bool libraryFirst)
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", $"""{(libraryFirst ? LibraryReference + CoreReference : CoreReference + LibraryReference)}"""),
@@ -36,12 +37,18 @@ public sealed class ProjectGraphTests
             [CorePath] = Project("net10.0", """<PackageReference Include="B" Version="10.0.0" />"""),
         });
         var app = Assert.Single(graph.Nodes, x => x.Context.ProjectPath == AppPath);
-        Assert.Equal(B10.Version, app.Packages["B"].GetVersion(x => x.Version));
+
+        // Act
+        var version = app.Packages["B"].GetVersion(x => x.Version);
+
+        // Assert
+        Assert.Equal(B10.Version, version);
     }
 
     [Fact]
     public void GetVersion_SiblingProjects_UsesLowestAlternativePerProject()
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", LibraryReference + CoreReference),
@@ -49,29 +56,46 @@ public sealed class ProjectGraphTests
             [CorePath] = Project("net10.0", """<PackageReference Include="B" Version="10.0.0" /><PackageReference Update="B" Version="9.0.0" Condition="'$(Configuration)' == 'Release'" />"""),
         });
         var app = Assert.Single(graph.Nodes, x => x.Context.ProjectPath == AppPath);
-        Assert.Equal(B9.Version, app.Packages["B"].GetVersion(x => x.Version));
+
+        // Act
+        var version = app.Packages["B"].GetVersion(x => x.Version);
+
+        // Assert
+        Assert.Equal(B9.Version, version);
     }
 
     [Fact]
     public void GetTargetFrameworks_WindowsDefaultPlatformVersion_UsesNearest()
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net8.0-windows", LibraryReference),
             [LibraryPath] = Project("net8.0-windows7.0", """<PackageReference Include="A" Version="1.0.0" />"""),
         });
-        Assert.Contains("net8.0-windows", GetTargetFrameworks(graph, LibraryPath, "A"));
+
+        // Act
+        var targetFrameworks = GetTargetFrameworks(graph, LibraryPath, "A");
+
+        // Assert
+        Assert.Contains("net8.0-windows", targetFrameworks);
     }
 
     [Fact]
     public void GetTargetFrameworks_ConditionalProjectReferenceRemove_IsIgnored()
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", $"""{LibraryReference}<ProjectReference Remove="..\Library\Library.csproj" Condition="'$(Configuration)' == 'Release'" />"""),
             [LibraryPath] = Project("net8.0", """<PackageReference Include="A" Version="1.0.0" />"""),
         });
-        Assert.Contains("net10.0", GetTargetFrameworks(graph, LibraryPath, "A"));
+
+        // Act
+        var targetFrameworks = GetTargetFrameworks(graph, LibraryPath, "A");
+
+        // Assert
+        Assert.Contains("net10.0", targetFrameworks);
     }
 
     [Theory]
