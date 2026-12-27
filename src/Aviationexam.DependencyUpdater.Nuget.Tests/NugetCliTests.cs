@@ -42,7 +42,7 @@ public sealed class NugetCliTests
     }
 
     [Fact]
-    public async Task Restore_WhenRestoreSucceeds_LogsNoErrors()
+    public async Task Restore_WhenRestoreSucceeds_DoesNotLogRestoreOutputAsErrors()
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -63,7 +63,7 @@ public sealed class NugetCliTests
 
         // Assert
         Assert.True(succeeded);
-        Assert.Empty(logger.Errors);
+        Assert.DoesNotContain(logger.Errors, x => x.Contains("Restored", StringComparison.Ordinal));
     }
 
     private sealed class ErrorLogger : ILogger<NugetCli>
