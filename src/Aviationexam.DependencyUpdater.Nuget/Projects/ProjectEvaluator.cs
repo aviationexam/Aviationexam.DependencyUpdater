@@ -54,11 +54,7 @@ public sealed partial class ProjectEvaluator(
         IReadOnlyCollection<NugetTargetFramework> defaultTargetFrameworks
     )
     {
-        IReadOnlyCollection<string> targetFrameworks =
-        [
-            .. GetTargetFrameworks(EvaluateElements(projectPath, targetFramework: null, countsUnknownAsTrue: false).Properties)
-                .Union(GetTargetFrameworks(EvaluateElements(projectPath, targetFramework: null, countsUnknownAsTrue: true).Properties), StringComparer.OrdinalIgnoreCase),
-        ];
+        var targetFrameworks = FindTargetFrameworks(EUnknownCondition.PropertyIsEmpty);
 
         if (targetFrameworks.Count == 0)
         {
@@ -70,17 +66,26 @@ public sealed partial class ProjectEvaluator(
             targetFrameworks = [.. defaultTargetFrameworks.Select(x => x.TargetFramework)];
         }
 
-        return [.. targetFrameworks.Select(x => EvaluateTargetFramework(new ProjectContext(projectPath, x)))];
+        return
+        [
+            .. targetFrameworks
+                .Union(FindTargetFrameworks(EUnknownCondition.True), StringComparer.OrdinalIgnoreCase)
+                .Union(FindTargetFrameworks(EUnknownCondition.Opposite), StringComparer.OrdinalIgnoreCase)
+                .Select(x => EvaluateTargetFramework(new ProjectContext(projectPath, x))),
+        ];
+
+        IReadOnlyCollection<string> FindTargetFrameworks(
+            EUnknownCondition unknownCondition
+        ) => GetTargetFrameworks(EvaluateElements(projectPath, targetFramework: null, unknownCondition).Properties);
     }
 
     /// <summary>
-    /// Evaluates the project as if the unknown properties were empty, and again with each condition that cannot be evaluated counted as true.
-    /// A package keeps each version found.
+    /// Evaluates the project once for each way to count a condition that cannot be evaluated. A package keeps each version found.
     /// </summary>
     private EvaluatedProject EvaluateTargetFramework(ProjectContext context)
     {
-        var packages = new[] { false, true }
-            .SelectMany(countsUnknownAsTrue => EvaluateTargetFramework(context, countsUnknownAsTrue).Packages.Values)
+        var packages = new[] { EUnknownCondition.PropertyIsEmpty, EUnknownCondition.True, EUnknownCondition.Opposite }
+            .SelectMany(unknownCondition => EvaluateTargetFramework(context, unknownCondition).Packages.Values)
             .SelectMany(x => x.PossiblePackages)
             .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .Select(x => x.Select(package => package with { Alternatives = [] }).Distinct().OrderByDescending(package => package.IsReferenced).ToList())
@@ -89,9 +94,9 @@ public sealed partial class ProjectEvaluator(
         return new EvaluatedProject(context, packages);
     }
 
-    private EvaluatedProject EvaluateTargetFramework(ProjectContext context, bool countsUnknownAsTrue)
+    private EvaluatedProject EvaluateTargetFramework(ProjectContext context, EUnknownCondition unknownCondition)
     {
-        var (properties, items) = EvaluateElements(context.ProjectPath, context.TargetFramework, countsUnknownAsTrue);
+        var (properties, items) = EvaluateElements(context.ProjectPath, context.TargetFramework, unknownCondition);
 
         var references = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
         var centralVersions = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
@@ -160,11 +165,10 @@ public sealed partial class ProjectEvaluator(
     {
         var versionOverride = item.Element.Name.LocalName == "PackageReference" ? GetMetadata(item, "VersionOverride", properties) : null;
         var metadata = versionOverride ?? GetMetadata(item, "Version", properties);
-        var isCertain = item.IsCertain && metadata is not { IsCertain: false };
         var packageItem = new PackageItem(
             ParseVersion(metadata?.Value, item.FilePath),
             metadata is { IsAttribute: true } ? _declarations.GetValueOrDefault(item.Element) : null,
-            isCertain,
+            item.IsCertain,
             versionOverride is not null
         );
 
@@ -183,7 +187,7 @@ public sealed partial class ProjectEvaluator(
         {
             if (packageItem.Version is not null && items.TryGetValue(updatedName, out var possibleItems))
             {
-                if (!isCertain)
+                if (!item.IsCertain)
                 {
                     if (packageItem.HasVersionOverride || possibleItems.Any(x => !x.HasVersionOverride))
                     {
@@ -241,15 +245,14 @@ public sealed partial class ProjectEvaluator(
     /// <summary>
     /// Gets the metadata from the attribute or from the last child element that applies.
     /// </summary>
-    private (string Value, bool IsAttribute, bool IsCertain)? GetMetadata(EvaluatedItem item, string name, IReadOnlyDictionary<string, string> properties)
+    private (string Value, bool IsAttribute)? GetMetadata(EvaluatedItem item, string name, IReadOnlyDictionary<string, string> properties)
     {
-        var (child, applies) = item.Element.Elements()
-            .Where(x => x.Name.LocalName == name)
-            .Select(x => (Element: x, Applies: EvaluateCondition(x, item.FilePath, properties, item.CountsUnknownAsTrue)))
-            .LastOrDefault(x => x.Applies ?? item.CountsUnknownAsTrue);
+        var child = item.Element.Elements().LastOrDefault(x => x.Name.LocalName == name
+            && (EvaluateCondition(x, item.FilePath, properties, item.UnknownCondition) ?? item.UnknownCondition is EUnknownCondition.True)
+        );
         var value = child?.Value ?? item.Element.Attribute(name)?.Value;
 
-        return value is null ? null : (MsBuildExpression.Expand(value, properties).Trim(), child is null, child is null || applies is true);
+        return value is null ? null : (MsBuildExpression.Expand(value, properties).Trim(), child is null);
     }
 
     private static bool IsTrue(
@@ -285,7 +288,7 @@ public sealed partial class ProjectEvaluator(
     private (Dictionary<string, string> Properties, IReadOnlyCollection<EvaluatedItem> Items) EvaluateElements(
         string projectPath,
         string? targetFramework,
-        bool countsUnknownAsTrue
+        EUnknownCondition unknownCondition
     )
     {
         var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -300,6 +303,9 @@ public sealed partial class ProjectEvaluator(
         {
             properties[TargetFrameworkProperty] = targetFramework;
         }
+
+        // Properties whose value comes from an element with a condition that cannot be evaluated
+        var possibleValues = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
 
         // Properties that can have another value in MSBuild
         var uncertainProperties = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -337,16 +343,17 @@ public sealed partial class ProjectEvaluator(
                 : FindFileAbove(projectDirectory, "Directory.Packages.props");
         }
 
-        void EvaluateFile(string? filePath, bool isCertain = true)
+        void EvaluateFile(string? filePath, XElement? uncertainElement = null)
         {
             if (filePath is not null && visitedFiles.Add(filePath) && LoadDocument(filePath)?.Root is { } root)
             {
-                EvaluateContainer(root, filePath, isCertain);
+                EvaluateContainer(root, filePath, uncertainElement);
             }
         }
 
         // A part of the project under an unsupported condition is read, because it can contain packages of the project
-        void EvaluateContainer(XElement container, string filePath, bool isCertain)
+        // The uncertain element is the nearest one with such a condition
+        void EvaluateContainer(XElement container, string filePath, XElement? uncertainElement)
         {
             foreach (var element in container.Elements())
             {
@@ -355,7 +362,7 @@ public sealed partial class ProjectEvaluator(
                 switch (element.Name.LocalName)
                 {
                     case "PropertyGroup" when AppliesToPackages(element, filePath) is var groupApplies and not false:
-                        var groupResult = EvaluateCondition(element, filePath, properties, countsUnknownAsTrue);
+                        var groupResult = EvaluateCondition(element, filePath, properties, unknownCondition);
                         foreach (var property in element.Elements())
                         {
                             if (
@@ -366,25 +373,25 @@ public sealed partial class ProjectEvaluator(
                                 SetProperty(
                                     property,
                                     filePath,
-                                    applies: groupResult & EvaluateCondition(property, filePath, properties, countsUnknownAsTrue),
-                                    isCertain,
-                                    canDiffer: !isCertain || groupApplies is null || propertyApplies is null
+                                    applies: groupResult & EvaluateCondition(property, filePath, properties, unknownCondition),
+                                    uncertainElement: groupResult is null ? element : uncertainElement,
+                                    canDiffer: uncertainElement is not null || groupApplies is null || propertyApplies is null
                                 );
                             }
                         }
 
                         break;
                     case "ItemGroup":
-                        itemGroups.Add((element, filePath, isCertain));
+                        itemGroups.Add((element, filePath, uncertainElement is null));
                         break;
                     case "ImportGroup" when AppliesToPackages(element, filePath) is var applies and not false:
-                        EvaluateContainer(element, filePath, isCertain && applies is true);
+                        EvaluateContainer(element, filePath, applies is true ? uncertainElement : element);
                         break;
                     case "Import" when element.Attribute("Sdk") is null && AppliesToPackages(element, filePath) is var applies and not false:
-                        EvaluateFile(ResolveImport(element, filePath), isCertain && applies is true);
+                        EvaluateFile(ResolveImport(element, filePath), applies is true ? uncertainElement : element);
                         break;
                     case "Choose":
-                        var isBranchCertain = isCertain;
+                        var isBranchCertain = true;
                         foreach (var branch in element.Elements())
                         {
                             var branchApplies = AppliesToPackages(branch, filePath);
@@ -394,7 +401,7 @@ public sealed partial class ProjectEvaluator(
                             }
 
                             isBranchCertain = isBranchCertain && branchApplies is true;
-                            EvaluateContainer(branch, filePath, isBranchCertain);
+                            EvaluateContainer(branch, filePath, isBranchCertain ? uncertainElement : element);
 
                             // After an unsupported condition, the next branch can be the right one
                             if (branchApplies is true)
@@ -408,7 +415,7 @@ public sealed partial class ProjectEvaluator(
             }
         }
 
-        void SetProperty(XElement property, string filePath, bool? applies, bool isCertain, bool canDiffer)
+        void SetProperty(XElement property, string filePath, bool? applies, XElement? uncertainElement, bool canDiffer)
         {
             var name = property.Name.LocalName;
             var value = Expand(property.Value.Trim(), filePath, properties);
@@ -423,17 +430,30 @@ public sealed partial class ProjectEvaluator(
                 uncertainProperties.Remove(name);
             }
 
-            var isUsed = applies ?? countsUnknownAsTrue;
-            if (countsUnknownAsTrue && isUsed && (applies is null || !isCertain) && name.ToUpperInvariant() is "TARGETFRAMEWORK" or "TARGETFRAMEWORKS")
+            if (applies is false || applies is null && unknownCondition is not EUnknownCondition.True)
             {
-                // The project can use the existing target frameworks too
-                properties[name] = string.Join(';', GetTargetFrameworks(properties).Append(value));
+                return;
             }
-            else if (isUsed && isCertain)
+
+            if (unknownCondition is EUnknownCondition.True && (applies is null || uncertainElement is not null))
+            {
+                if (name.ToUpperInvariant() is "TARGETFRAMEWORK" or "TARGETFRAMEWORKS")
+                {
+                    // The project can use the existing target frameworks too
+                    properties[name] = string.Join(';', GetTargetFrameworks(properties).Append(value));
+                }
+                else if (possibleValues.TryAdd(name, uncertainElement ?? property) || possibleValues[name] == uncertainElement)
+                {
+                    // Another uncertain element does not replace the value, because the opposite evaluation uses the last one
+                    properties[name] = value;
+                }
+            }
+            else if (uncertainElement is null)
             {
                 properties[name] = value;
+                possibleValues.Remove(name);
             }
-            else if (isUsed)
+            else
             {
                 properties.TryAdd(name, value);
             }
@@ -442,7 +462,7 @@ public sealed partial class ProjectEvaluator(
         // The result is null when it is unknown, or when it depends on the configuration
         bool? AppliesToPackages(XElement element, string filePath) => element.GetCondition() is { } condition && DependsOnUncertainProperty(condition)
             ? null
-            : EvaluateItemCondition(element, filePath, properties, countsUnknownAsTrue);
+            : EvaluateItemCondition(element, filePath, properties, unknownCondition);
 
         bool DependsOnUncertainProperty(string expression) => uncertainProperties.Any(x =>
             expression.Contains($"$({x})", StringComparison.OrdinalIgnoreCase) || expression.Contains($"$({x}.", StringComparison.OrdinalIgnoreCase)
@@ -468,7 +488,7 @@ public sealed partial class ProjectEvaluator(
                     .Select(x => (Element: x, Applies: AppliesToPackages(x, filePath)))
                     .Where(x => x.Applies is true && isGroupCertain ||
                         x.Applies is not false && (x.Element.Attribute("Include") is not null || x.Element.Attribute("Update") is not null))
-                    .Select(x => new EvaluatedItem(x.Element, filePath, x.Applies is true && isGroupCertain, countsUnknownAsTrue)),
+                    .Select(x => new EvaluatedItem(x.Element, filePath, x.Applies is true && isGroupCertain, unknownCondition)),
             ];
         }
 
@@ -497,9 +517,9 @@ public sealed partial class ProjectEvaluator(
     /// Evaluates a condition that decides about packages. A package used only in one configuration is still a package of the project.
     /// </summary>
     /// <returns>Null when the condition is unsupported, or when its result depends on the configuration or on an unknown property.</returns>
-    private bool? EvaluateItemCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties, bool findsUnknownProperties)
+    private bool? EvaluateItemCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties, EUnknownCondition unknownCondition)
     {
-        var result = EvaluateCondition(element, filePath, properties, findsUnknownProperties);
+        var result = EvaluateCondition(element, filePath, properties, unknownCondition);
 
         if (element.GetCondition()?.Contains(ConfigurationReference, StringComparison.OrdinalIgnoreCase) is not true)
         {
@@ -511,14 +531,11 @@ public sealed partial class ProjectEvaluator(
             ["Configuration"] = "Release",
         };
 
-        return EvaluateCondition(element, filePath, releaseProperties, findsUnknownProperties) == result ? result : null;
+        return EvaluateCondition(element, filePath, releaseProperties, unknownCondition) == result ? result : null;
     }
 
-    /// <param name="element">The element with the condition</param>
-    /// <param name="filePath">The file that contains the element</param>
-    /// <param name="properties">The property values</param>
-    /// <param name="findsUnknownProperties">False to read an unknown property as empty</param>
-    private bool? EvaluateCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties, bool findsUnknownProperties)
+    /// <returns>Null when the condition is unsupported, or when its result depends on an unknown property.</returns>
+    private bool? EvaluateCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties, EUnknownCondition unknownCondition)
     {
         if (element.GetCondition() is not { } condition)
         {
@@ -530,7 +547,7 @@ public sealed partial class ProjectEvaluator(
             properties,
             path => GetRepositoryPath(path, Path.GetDirectoryName(filePath)!) is { } repositoryPath
                     && (fileSystem.Exists(GetFullPath(repositoryPath)) || fileSystem.DirectoryExists(GetFullPath(repositoryPath))),
-            name => findsUnknownProperties && IsUnknownProperty(name)
+            name => unknownCondition is not EUnknownCondition.PropertyIsEmpty && IsUnknownProperty(name)
         );
 
         if (result is null)
@@ -538,7 +555,9 @@ public sealed partial class ProjectEvaluator(
             ReportUnsupported(condition, filePath);
         }
 
-        return result;
+        return result is null && unknownCondition is EUnknownCondition.Opposite
+            ? EvaluateCondition(element, filePath, properties, EUnknownCondition.PropertyIsEmpty) is false
+            : result;
     }
 
     /// <summary>
@@ -553,8 +572,8 @@ public sealed partial class ProjectEvaluator(
 
     private HashSet<string> FindAssignedProperties()
     {
-        // The evaluator sets them from the target framework
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TargetFrameworkProperty, "TargetFrameworkIdentifier", "TargetFrameworkVersion" };
+        // The target framework properties always come from the project, so they are empty when no file sets them
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TargetFrameworkProperty, "TargetFrameworks", "TargetFrameworkIdentifier", "TargetFrameworkVersion" };
 
         foreach (var pattern in new[] { "*.csproj", "*.props", "*.targets" })
         {
@@ -678,11 +697,29 @@ public sealed partial class ProjectEvaluator(
         return document;
     }
 
+    /// <summary>
+    /// The ways to count a condition that uses an unknown property or an unsupported function.
+    /// </summary>
+    private enum EUnknownCondition
+    {
+        /// <summary>
+        /// The unknown property is empty.
+        /// </summary>
+        PropertyIsEmpty,
+
+        True,
+
+        /// <summary>
+        /// The opposite of the result with an empty property, for example false for <c>'$(OS)' != 'Windows_NT'</c>.
+        /// </summary>
+        Opposite,
+    }
+
     private sealed record EvaluatedItem(
         XElement Element,
         string FilePath,
         bool IsCertain,
-        bool CountsUnknownAsTrue
+        EUnknownCondition UnknownCondition
     );
 
     private sealed record PackageItem(
