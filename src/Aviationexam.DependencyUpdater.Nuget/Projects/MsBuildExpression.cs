@@ -40,7 +40,7 @@ public static partial class MsBuildExpression
     /// <param name="properties">The property values</param>
     /// <param name="fileExists">Checks a path relative to the file that contains the condition</param>
     /// <param name="isUnknownProperty">Checks whether an undefined property can get its value outside of the repository</param>
-    /// <returns>Null when the condition uses an unsupported expression, or when it is false only because of an unknown property.</returns>
+    /// <returns>Null when the condition uses an unsupported expression, or when its result depends on an unknown property.</returns>
     public static bool? EvaluateCondition(
         string? condition,
         IReadOnlyDictionary<string, string> properties,
@@ -53,23 +53,20 @@ public static partial class MsBuildExpression
             return true;
         }
 
-        condition = IsTargetFrameworkCompatibleRegex().Replace(condition, x => IsCompatible(
+        condition = IsTargetFrameworkCompatibleRegex().Replace(condition, x => FindUnknownProperty(x.Value) ?? IsCompatible(
             Expand(x.Groups["target"].Value, properties),
             Expand(x.Groups["candidate"].Value, properties)
         ).ToString());
 
-        condition = StringMethodRegex().Replace(condition, x => IsUnknown(x.Groups["name"].Value)
-            ? $"$({x.Groups["name"].Value})"
-            : EvaluateStringMethod(
-                x.Groups["method"].Value,
-                properties.GetValueOrDefault(x.Groups["name"].Value, string.Empty),
-                x.Groups["value"].Value
-            ).ToString()
-        );
+        condition = StringMethodRegex().Replace(condition, x => FindUnknownProperty($"$({x.Groups["name"].Value})") ?? EvaluateStringMethod(
+            x.Groups["method"].Value,
+            properties.GetValueOrDefault(x.Groups["name"].Value, string.Empty),
+            x.Groups["value"].Value
+        ).ToString());
 
         condition = ExistsRegex().Replace(condition, x => Expand(x.Groups["path"].Value, properties) is var path && path.Contains("$(", StringComparison.Ordinal)
             ? x.Value
-            : fileExists(path).ToString()
+            : FindUnknownProperty(x.Value) ?? fileExists(path).ToString()
         );
 
         var tokens = new Queue<string>();
@@ -86,11 +83,14 @@ public static partial class MsBuildExpression
             position += match.Length;
         }
 
-        var result = ParseOr(tokens, properties, IsUnknown, isNegated: false);
+        var result = ParseOr(tokens, properties, FindUnknownProperty);
 
         return tokens.Count == 0 ? result : null;
 
-        bool IsUnknown(string name) => !properties.ContainsKey(name) && isUnknownProperty(name);
+        // The reference replaces a whole function call too, because its result is unknown as well
+        string? FindUnknownProperty(string expression) => PropertyRegex().Matches(expression)
+            .FirstOrDefault(x => x.Groups["name"].Value is var name && !properties.ContainsKey(name) && isUnknownProperty(name))
+            ?.Value;
     }
 
     private static bool IsCompatible(string target, string candidate) => DefaultCompatibilityProvider.Instance.IsCompatible(
@@ -105,43 +105,43 @@ public static partial class MsBuildExpression
         _ => text.Contains(value, StringComparison.Ordinal),
     };
 
-    private static bool? ParseOr(Queue<string> tokens, IReadOnlyDictionary<string, string> properties, Func<string, bool> isUnknown, bool isNegated)
+    private static bool? ParseOr(Queue<string> tokens, IReadOnlyDictionary<string, string> properties, Func<string, string?> findUnknownProperty)
     {
-        var result = ParseAnd(tokens, properties, isUnknown, isNegated);
+        var result = ParseAnd(tokens, properties, findUnknownProperty);
         while (TryTake(tokens, "or"))
         {
-            result |= ParseAnd(tokens, properties, isUnknown, isNegated);
+            result |= ParseAnd(tokens, properties, findUnknownProperty);
         }
 
         return result;
     }
 
-    private static bool? ParseAnd(Queue<string> tokens, IReadOnlyDictionary<string, string> properties, Func<string, bool> isUnknown, bool isNegated)
+    private static bool? ParseAnd(Queue<string> tokens, IReadOnlyDictionary<string, string> properties, Func<string, string?> findUnknownProperty)
     {
-        var result = ParseTerm(tokens, properties, isUnknown, isNegated);
+        var result = ParseTerm(tokens, properties, findUnknownProperty);
         while (TryTake(tokens, "and"))
         {
-            result &= ParseTerm(tokens, properties, isUnknown, isNegated);
+            result &= ParseTerm(tokens, properties, findUnknownProperty);
         }
 
         return result;
     }
 
-    private static bool? ParseTerm(Queue<string> tokens, IReadOnlyDictionary<string, string> properties, Func<string, bool> isUnknown, bool isNegated)
+    private static bool? ParseTerm(Queue<string> tokens, IReadOnlyDictionary<string, string> properties, Func<string, string?> findUnknownProperty)
     {
         if (TryTake(tokens, "!"))
         {
-            return !ParseTerm(tokens, properties, isUnknown, !isNegated);
+            return !ParseTerm(tokens, properties, findUnknownProperty);
         }
 
         if (TryTake(tokens, "("))
         {
-            var result = ParseOr(tokens, properties, isUnknown, isNegated);
+            var result = ParseOr(tokens, properties, findUnknownProperty);
 
             return TryTake(tokens, ")") ? result : null;
         }
 
-        var hasUnknownOperand = HasUnknownProperty(tokens, isUnknown);
+        var isUnknown = IsNextOperandUnknown();
         if (ParseOperand(tokens, properties) is not { } left)
         {
             return null;
@@ -153,22 +153,14 @@ public static partial class MsBuildExpression
             return bool.TryParse(left, out var value) ? value : null;
         }
 
-        hasUnknownOperand |= HasUnknownProperty(tokens, isUnknown);
-        if (ParseOperand(tokens, properties) is not { } right)
-        {
-            return null;
-        }
+        isUnknown |= IsNextOperandUnknown();
 
-        var isMatch = string.Equals(left, right, StringComparison.OrdinalIgnoreCase) == isEqual;
+        return ParseOperand(tokens, properties) is { } right && !isUnknown
+            ? string.Equals(left, right, StringComparison.OrdinalIgnoreCase) == isEqual
+            : null;
 
-        // An unknown property must not make the whole condition false
-        return hasUnknownOperand && isMatch == isNegated ? null : isMatch;
+        bool IsNextOperandUnknown() => tokens.TryPeek(out var token) && findUnknownProperty(token) is not null;
     }
-
-    private static bool HasUnknownProperty(
-        Queue<string> tokens,
-        Func<string, bool> isUnknown
-    ) => tokens.TryPeek(out var token) && PropertyRegex().Matches(token).Any(x => isUnknown(x.Groups["name"].Value));
 
     private static string? ParseOperand(Queue<string> tokens, IReadOnlyDictionary<string, string> properties)
     {
