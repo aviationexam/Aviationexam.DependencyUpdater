@@ -1,0 +1,10 @@
+#!/bin/bash
+# The shell of a fixture (`shell` in its opencode.jsonc). It puts the stand-in dotnet first, also after a login profile reset PATH.
+args=("$@")
+for i in "${!args[@]}"; do
+  if [[ ${args[i]} =~ ^-[a-z]*c$ ]]; then
+    printf -v args[i+1] 'export PATH=%q:"$PATH"\n%s' "$(dirname "$(readlink -f "$0")")" "${args[i+1]}"
+    break
+  fi
+done
+exec /bin/bash "${args[@]}"

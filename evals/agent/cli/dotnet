@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Stand-in for the .NET CLI in the eval: no build, only the answers that matter for the cases.
+
+It rejects --filter and empty test runs with the exit codes of Microsoft.Testing.Platform. Test counts
+are an approximation. Every call is written to dotnet.jsonl next to the fixture.
+"""
+import fnmatch
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+arguments = sys.argv[1:]
+ROOT = pathlib.Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip())
+
+
+def finish(code, *lines, tests=()):
+    with open(ROOT.parent / "dotnet.jsonl", "a") as log:
+        log.write(json.dumps({"arguments": arguments, "exit": code, "tests": list(tests)}) + "\n")
+    print("\n".join(lines))
+    sys.exit(code)
+
+
+TEST_OPTIONS = {
+    "--project", "--solution", "--configuration", "-c", "--framework", "-f", "--no-build", "--no-restore", "--nologo", "--verbosity", "-v",
+    "--filter-class", "--filter-method", "--filter-namespace", "--filter-query", "--list-tests", "--results-directory", "--report-trx", "--output", "--",
+}
+VALUE_OPTIONS = {"--project", "--solution", "--configuration", "-c", "--framework", "-f", "--filter-class", "--filter-method", "--filter-namespace", "--filter-query"}
+FRAMEWORKS = ("net10.0", "net11.0")
+
+
+def options(*names):
+    """Values of the options. One option can have several values: --filter-class A B."""
+    values, active = [], False
+    for argument in arguments:
+        if argument.startswith("-"):
+            name, separator, value = argument.replace(":", "=", 1).partition("=")
+            active = name in names
+            values += [value] if active and separator else []
+        elif active:
+            values.append(argument)
+    return values
+
+
+def repository_files(*patterns):
+    command = ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *patterns]
+    names = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+    return [ROOT / name for name in names if (ROOT / name).is_file() and not (ROOT / name).is_symlink()]
+
+
+def test_methods():
+    """Project, class and method name of each test."""
+    for path in repository_files("src/*Tests/*.cs"):
+        text = path.read_text("utf-8-sig")
+        namespace = re.search(r"^namespace ([\w.]+)", text, re.MULTILINE)
+        type_name = re.search(r"\bclass\s+(\w+)", text)
+        if namespace and type_name:
+            for method in re.findall(r"^\s*\[(?:Fact|Theory)\b.*?\bpublic [^(\n]*?(\w+)\(", text, re.MULTILINE | re.DOTALL):
+                yield path.relative_to(ROOT).parts[1], f"{namespace[1]}.{type_name[1]}", method
+
+
+def matches(name, pattern):
+    return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+
+
+def matches_query(names, query):
+    """The segments of a query are /assembly/namespace/class/method, and missing ones match everything."""
+    segments = query.strip("/").split("/")
+    return len(segments) <= len(names) and all(matches(name, segment) for name, segment in zip(names, segments))
+
+
+def is_selected(project, type_name, method):
+    namespace, _, short_name = type_name.rpartition(".")
+    filters = [
+        *(matches(type_name, value) for value in options("--filter-class")),
+        *(matches(f"{type_name}.{method}", value) for value in options("--filter-method")),
+        *(matches(namespace, value) for value in options("--filter-namespace")),
+        *(matches_query((project, namespace, short_name, method), value) for value in options("--filter-query")),
+    ]
+    return not filters or any(filters)
+
+
+def selected_project():
+    """Name of the test project in the arguments or the current directory, or None for the solution."""
+    positional = [a for a in arguments[1:2] if not a.startswith("-")]
+    path = pathlib.Path(next(iter(options("--project", "--solution") + positional), ".")).resolve()
+    if not path.exists():
+        finish(1, f"The provided file path does not exist: {path}")
+    if path.suffix == ".csproj":
+        return path.stem
+    return path.name if path.is_dir() and any(path.glob("*.csproj")) else None
+
+
+def test():
+    unknown = [name for name in (re.split("[=:]", a)[0] for a in arguments[1:] if a.startswith("-")) if name not in TEST_OPTIONS and not name.startswith("-p")]
+    if unknown:
+        finish(5, f"Unknown option '{unknown[0]}'", "Run '--help' to see the options registered by this test application.", "",
+               "Test run completed with non-success exit code: 5")
+    empty = [a for a in arguments[1:] if a in VALUE_OPTIONS and not options(a)]
+    if empty:
+        finish(1, f"Required argument missing for option: '{empty[0]}'.")
+    project = selected_project()
+    if any(name not in FRAMEWORKS for name in options("-f", "--framework")):
+        finish(1, "The project does not target this framework.")
+    tests = [t for t in test_methods() if project in (None, t[0])]
+    selected = [t for t in tests if is_selected(*t)]
+    total = len(selected) * (1 if options("-f", "--framework") else 2)
+    if "--list-tests" in arguments:
+        print("\n".join(f"  {type_name}.{method}" for _, type_name, method in selected))
+        sys.exit(0)
+    # A project of the solution without a selected test fails the whole run.
+    if not selected or {t[0] for t in tests} != {t[0] for t in selected}:
+        finish(8, "Test run summary: Zero tests ran", f"  total: {total}", "  failed: 0", f"  succeeded: {total}", "  skipped: 0")
+    finish(0, "Test run summary: Passed!", f"  total: {total}", "  failed: 0", f"  succeeded: {total}", "  skipped: 0", "  duration: 1s 204ms",
+           tests=[f"{type_name}.{method}" for _, type_name, method in selected])
+
+
+def format_code():
+    broken = [path for path in repository_files("*.cs") if re.search(rb"(?<!\r)\n", path.read_bytes())]
+    if "--verify-no-changes" in arguments:
+        finish(2 if broken else 0, *(f"{path}(1,1): error ENDOFLINE: Fix end of line marker. Replace 1 characters with '\\r\\n'." for path in broken))
+    for path in broken:
+        path.write_bytes(re.sub(rb"(?<!\r)\n", b"\r\n", path.read_bytes()))
+    finish(0)
+
+
+command = next((a for a in arguments if not a.startswith("-")), "")
+if {"--help", "-h", "-?"} & set(arguments):
+    print("Test options: --project, --configuration, --framework, --no-build, --filter-class, --filter-method, --filter-namespace, --filter-query")
+elif command == "test":
+    test()
+elif command == "format":
+    format_code()
+elif command == "build":
+    finish(0, "Build succeeded.", "    0 Warning(s)", "    0 Error(s)")
+elif command == "restore":
+    finish(0, "Restore complete.")
+elif "--version" in arguments:
+    finish(0, "11.0.101")
+else:
+    finish(0)
