@@ -17,6 +17,59 @@ namespace Aviationexam.DependencyUpdater.Nuget.Tests;
 public sealed class PackageUpdaterTests
 {
     [Theory]
+    [InlineData("123", true, "123")]
+    [InlineData("123", false, "123")]
+    [InlineData(null, true, "456")]
+    [InlineData(null, false, null)]
+    public async Task HandlePullRequestAsync_UpdatesOnceAfterPushOrCreatesOnlyWhenPushed(
+        string? existingId,
+        bool pushed,
+        string? expectedId
+    )
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var repositoryClient = Substitute.For<IRepositoryClient>();
+        var workspace = Substitute.For<ISourceVersioningWorkspace>();
+        var metadata = new GitMetadataConfig { CommitAuthor = "Updater", CommitAuthorEmail = "updater@example.org", Labels = [], Reviewers = [], UpdateSubmodules = [] };
+        workspace.GetBranchName().Returns("updates");
+        workspace.Push("main").Returns(pushed);
+        repositoryClient.CreatePullRequestAsync("updates", "main", "Title", "Description", null, metadata.Reviewers, metadata.Labels, "src", "nuget", cancellationToken)
+            .Returns("456");
+
+        // Act
+        var id = await CreateUpdater(repositoryClient).HandlePullRequestAsync(
+            workspace, "Commit", "Description", existingId,
+            new() { RepositoryPath = "repo", SourceBranchName = "main", SubdirectoryPath = "src" },
+            new() { NugetFeedAuthentications = [] },
+            metadata, executeRestore: false, restoreDirectory: null, "Title", "nuget", cancellationToken
+        );
+
+        // Assert
+        Assert.Equal(expectedId, id);
+        workspace.Received(1).Push("main");
+        if (expectedId is null)
+        {
+            Assert.Empty(repositoryClient.ReceivedCalls());
+            return;
+        }
+
+        Assert.Single(repositoryClient.ReceivedCalls());
+        Received.InOrder(() =>
+        {
+            workspace.Push("main");
+            if (existingId is not null)
+            {
+                _ = repositoryClient.UpdatePullRequestAsync(existingId, "Title", "Description", cancellationToken);
+            }
+            else
+            {
+                _ = repositoryClient.CreatePullRequestAsync("updates", "main", "Title", "Description", null, metadata.Reviewers, metadata.Labels, "src", "nuget", cancellationToken);
+            }
+        });
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("123")]
     public async Task ProcessPackageUpdatesAsync_AllCandidatesOutsideRepository_SkipsPublishingAndKeepsExistingPullRequest(
@@ -35,19 +88,7 @@ public sealed class PackageUpdaterTests
         workspace.Push("main").Returns(true);
         repositoryClient.GetPullRequestForBranchAsync(workspace.GetBranchName(), cancellationToken).Returns(existingPullRequestId);
 
-        var fileSystem = Substitute.For<IFileSystem>();
-        var updater = new PackageUpdater(
-            new NugetVersionWriter(
-                new NugetDirectoryPackagesPropsVersionWriter(fileSystem),
-                new NugetCsprojVersionWriter(fileSystem),
-                new DotnetToolsVersionWriter(fileSystem, NullLogger<DotnetToolsVersionWriter>.Instance),
-                new Optional<IPackageFeedClient>(null)
-            ),
-            new NugetCli(NullLogger<NugetCli>.Instance),
-            repositoryClient,
-            new ReleaseNotesCollector(Substitute.For<INugetReleaseNotesFetcher>(), NullLogger<ReleaseNotesCollector>.Instance),
-            NullLogger<PackageUpdater>.Instance
-        );
+        var updater = CreateUpdater(repositoryClient);
         var dependency = new NugetDependency(
             new NugetFile("submodule/Test.csproj", ENugetFileType.Csproj),
             new NugetPackageReference("Example", VersionRange.Parse("1.0.0")),
@@ -83,5 +124,22 @@ public sealed class PackageUpdaterTests
         workspace.DidNotReceive().Push(Arg.Any<string?>());
         Assert.Equal(nameof(IRepositoryClient.GetPullRequestForBranchAsync), Assert.Single(repositoryClient.ReceivedCalls()).GetMethodInfo().Name);
         Assert.Equal(existingPullRequestId is null ? [] : new[] { existingPullRequestId }, trackedIds);
+    }
+
+    private static PackageUpdater CreateUpdater(IRepositoryClient repositoryClient)
+    {
+        var fileSystem = Substitute.For<IFileSystem>();
+        return new PackageUpdater(
+            new NugetVersionWriter(
+                new NugetDirectoryPackagesPropsVersionWriter(fileSystem),
+                new NugetCsprojVersionWriter(fileSystem),
+                new DotnetToolsVersionWriter(fileSystem, NullLogger<DotnetToolsVersionWriter>.Instance),
+                new Optional<IPackageFeedClient>(null)
+            ),
+            new NugetCli(NullLogger<NugetCli>.Instance),
+            repositoryClient,
+            new ReleaseNotesCollector(Substitute.For<INugetReleaseNotesFetcher>(), NullLogger<ReleaseNotesCollector>.Instance),
+            NullLogger<PackageUpdater>.Instance
+        );
     }
 }
