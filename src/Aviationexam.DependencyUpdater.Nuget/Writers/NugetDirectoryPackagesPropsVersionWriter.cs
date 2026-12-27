@@ -29,14 +29,10 @@ public sealed class NugetDirectoryPackagesPropsVersionWriter(
 
         var doc = await XDocument.LoadAsync(fileStream, LoadOptions.PreserveWhitespace, cancellationToken);
 
-        var versionAttribute = doc.FindVersionAttribute("PackageVersion", nugetUpdateCandidate.NugetDependency);
-
-        if (versionAttribute is null)
+        if (!doc.TrySetVersion("PackageVersion", nugetUpdateCandidate.NugetDependency, nugetUpdateCandidate.PossiblePackageVersion.PackageVersion))
         {
             return ESetVersion.VersionNotSet;
         }
-
-        versionAttribute.Value = nugetUpdateCandidate.PossiblePackageVersion.PackageVersion.GetSerializedVersion();
 
         fileStream.Seek(0, SeekOrigin.Begin);
         await using var xmlWriter = XmlWriter.Create(fileStream, new XmlWriterSettings

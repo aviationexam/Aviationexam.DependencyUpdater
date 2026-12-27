@@ -137,6 +137,68 @@ public sealed class PackageDeclarationTests
         Assert.Equal(branchContent, fileSystem[fileName]);
     }
 
+    [Theory]
+    [InlineData(PropsFile, "PackageVersion", "Include")]
+    [InlineData(PropsFile, "PackageVersion", "Update")]
+    [InlineData(ProjectFile, "PackageReference", "Include")]
+    [InlineData(ProjectFile, "PackageReference", "Update")]
+    public async Task Update_ListOfPackages_ChangesOnlyTheSelectedPackageAsync(string fileName, string element, string attribute)
+    {
+        // Arrange
+        const string condition = """Condition="'$(Configuration)' == 'Debug'" """;
+        var fileSystem = new InMemoryFileSystem
+        {
+            [fileName] = ItemGroup($"""<{element} {attribute}="A; b;C;a" Version="1.0.0" {condition}/>"""),
+        };
+        var dependencies = Parse(fileSystem, fileName).ToList();
+
+        // Act
+        var firstResult = await WriteAsync(fileSystem, dependencies[1], Package("B", 2, 0, 0), TestContext.Current.CancellationToken);
+        var contentAfterFirstUpdate = fileSystem[fileName];
+        var secondResult = await WriteAsync(fileSystem, dependencies[0], Package("A", 3, 0, 0), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(["A", "b", "C"], dependencies.Select(x => x.NugetPackage.GetPackageName()));
+        Assert.All(dependencies, x => Assert.Equal(Package("A", 1, 0, 0).Version, x.NugetPackage.GetVersion()));
+        Assert.Equal(ESetVersion.VersionSet, firstResult);
+        Assert.Equal(
+            ItemGroup(
+                $"""<{element} {attribute}="b" Version="2.0.0" {condition}/>""",
+                $"""<{element} {attribute}="A;C" Version="1.0.0" {condition}/>"""
+            ),
+            contentAfterFirstUpdate
+        );
+        Assert.Equal(ESetVersion.VersionSet, secondResult);
+        Assert.Equal(
+            ItemGroup(
+                $"""<{element} {attribute}="b" Version="2.0.0" {condition}/>""",
+                $"""<{element} {attribute}="A" Version="3.0.0" {condition}/>""",
+                $"""<{element} {attribute}="C" Version="1.0.0" {condition}/>"""
+            ),
+            fileSystem[fileName]
+        );
+    }
+
+    [Fact]
+    public async Task Update_ListOfPackagesWithSameVersion_KeepsTheListAsync()
+    {
+        // Arrange
+        var content = ItemGroup("""<PackageReference Include="A;B" Version="1.0.0" />""");
+        var fileSystem = new InMemoryFileSystem { [ProjectFile] = content };
+        var dependency = Parse(fileSystem, ProjectFile).First();
+
+        // Act
+        var result = await WriteAsync(fileSystem, dependency, Package("A", 1, 0, 0), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(ESetVersion.VersionSet, result);
+        Assert.Equal(content, fileSystem[ProjectFile]);
+    }
+
+    private static string ItemGroup(
+        params IReadOnlyCollection<string> elements
+    ) => $"<Project>\n  <ItemGroup>\n\n{string.Concat(elements.Select(x => $"    {x}\n"))}  </ItemGroup>\n</Project>";
+
     private static string Content(string fileName, string firstCondition, string firstVersion, string secondCondition, string secondVersion)
     {
         var element = fileName is PropsFile ? "PackageVersion" : "PackageReference";
