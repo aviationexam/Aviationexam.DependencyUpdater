@@ -96,7 +96,7 @@ public class NugetCli(
             }
         }, cancellationToken);
 
-        _ = Task.Run([SuppressMessage("ReSharper", "AccessToDisposedClosure")] async () =>
+        var errorReader = Task.Run([SuppressMessage("ReSharper", "AccessToDisposedClosure")] async () =>
         {
             while (await process.StandardError.ReadLineAsync(cancellationToken) is { } line)
             {
@@ -121,7 +121,7 @@ public class NugetCli(
         if (!succeeded)
         {
             // MSBuild nodes that outlive the restore can keep the output open, so the wait is limited
-            await Task.WhenAny(outputReader, Task.Delay(OutputDrainTimeout, cancellationToken));
+            await Task.WhenAny(Task.WhenAll(outputReader, errorReader), Task.Delay(OutputDrainTimeout, cancellationToken));
 
             // dotnet restore writes its errors to the standard output
             foreach (var line in outputLines)

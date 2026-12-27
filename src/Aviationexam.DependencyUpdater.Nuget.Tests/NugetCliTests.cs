@@ -11,6 +11,9 @@ using Xunit;
 
 namespace Aviationexam.DependencyUpdater.Nuget.Tests;
 
+/// <summary>
+/// Integration tests for NugetCli.Restore. They run the real dotnet restore on a temporary project.
+/// </summary>
 public sealed class NugetCliTests
 {
     [Fact]
@@ -36,6 +39,31 @@ public sealed class NugetCliTests
         // Assert
         Assert.False(succeeded);
         Assert.Contains(logger.Errors, x => x.StartsWith("[restore]", StringComparison.Ordinal) && x.Contains("NU1004", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restore_WhenRestoreSucceeds_LogsNoErrors()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var directory = new TemporaryDirectoryProvider(NullLogger<TemporaryDirectoryProvider>.Instance);
+        await File.WriteAllTextAsync(
+            directory.GetPath("Working.proj"),
+            """<Project><Target Name="Restore"><Message Importance="high" Text="Restored" /></Target></Project>""",
+            cancellationToken
+        );
+        var logger = new ErrorLogger();
+
+        // Act
+        var succeeded = await new NugetCli(logger).Restore(
+            directory.TemporaryDirectory,
+            new NugetAuthConfig { NugetFeedAuthentications = [] },
+            cancellationToken
+        );
+
+        // Assert
+        Assert.True(succeeded);
+        Assert.Empty(logger.Errors);
     }
 
     private sealed class ErrorLogger : ILogger<NugetCli>
