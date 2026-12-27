@@ -78,7 +78,7 @@ public sealed class UpdateSelectionTests
     [Theory]
     [InlineData(5, true)]
     [InlineData(0, false)]
-    public async Task UndeclaredDependencyNeedsHigherPinnedVersion_BlocksUpdate(int pinnedMinorVersion, bool isUpdated)
+    public async Task UndeclaredDependencyNeedsHigherPinnedVersion_BlocksUpdateAsync(int pinnedMinorVersion, bool isUpdated)
     {
         // Arrange
         var undeclared = Package("Undeclared", 1, 0, 0);
@@ -102,7 +102,7 @@ public sealed class UpdateSelectionTests
     [Theory]
     [InlineData(1, true)]
     [InlineData(0, false)]
-    public async Task UpdateRaisesVersionOfReferencedProject_ChecksItsDependencies(int inheritedMinorVersion, bool isUpdated)
+    public async Task UpdateRaisesVersionOfReferencedProject_ChecksItsDependenciesAsync(int inheritedMinorVersion, bool isUpdated)
     {
         // Arrange
         var inherited = Package("Inherited", 1, inheritedMinorVersion, 0);
