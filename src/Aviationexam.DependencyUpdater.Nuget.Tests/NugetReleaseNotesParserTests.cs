@@ -1,6 +1,9 @@
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Aviationexam.DependencyUpdater.Nuget.Parsers;
+using NuGet.Versioning;
+using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Xunit;
 
@@ -82,6 +85,71 @@ public class NugetReleaseNotesParserTests
             ],
             result.ExternalPageUrls
         );
+    }
+
+    [Fact]
+    public void ParseRegistrationIndex_FifteenExternalPages_ReturnsOnlyOverlappingPages()
+    {
+        // Arrange
+        var pages = Enumerable.Range(1, 15).Select(major =>
+            FormattableString.Invariant($$"""{ "@id": "https://feed/page/{{major}}", "lower": "{{major}}.0.0", "upper": "{{major}}.9.0" }"""));
+        var json = $$"""{ "items": [{{string.Join(',', pages)}}] }""";
+
+        // Act
+        var result = NugetReleaseNotesParser.ParseRegistrationIndex(ToStream(json), NuGetVersion.Parse("7.9.0"), NuGetVersion.Parse("8.0.0"));
+
+        // Assert
+        Assert.Equal("https://feed/page/8", Assert.Single(result.ExternalPageUrls));
+
+        var spanningPages = NugetReleaseNotesParser.ParseRegistrationIndex(ToStream(json), NuGetVersion.Parse("6.9.0"), NuGetVersion.Parse("8.0.0"));
+        Assert.Equal(["https://feed/page/7", "https://feed/page/8"], spanningPages.ExternalPageUrls);
+    }
+
+    [Theory]
+    [InlineData("2.0.0-beta.2", "2.0.0-beta.10", "beta")]
+    [InlineData(null, "2.0.0-beta.2", "early")]
+    [InlineData(null, "2.0.0", "stable")]
+    public void ParseRegistrationIndex_VersionBoundaries_ReturnsMatchingPage(string? from, string to, string expected)
+    {
+        // Arrange
+        const string json = """
+            { "items": [
+              { "@id": "early", "lower": "1.0.0", "upper": "2.0.0-beta.2" },
+              { "@id": "beta", "lower": "2.0.0-beta.10", "upper": "2.0.0-rc.1" },
+              { "@id": "stable", "lower": "2.0.0", "upper": "2.0.0" }
+            ] }
+            """;
+
+        // Act
+        var result = NugetReleaseNotesParser.ParseRegistrationIndex(ToStream(json), from is null ? null : NuGetVersion.Parse(from), NuGetVersion.Parse(to));
+
+        // Assert
+        Assert.Equal(expected, Assert.Single(result.ExternalPageUrls));
+    }
+
+    [Fact]
+    public void ParseRegistrationIndex_UnreliableBoundsAndInlineLeaves_PreservesBoth()
+    {
+        // Arrange
+        const string json = """
+            { "items": [
+              { "@id": "https://feed/page/3.0.0/4.0.0.json" },
+              { "@id": "missing", "upper": "1.0.0" },
+              { "@id": "invalid", "lower": "3.0.0", "upper": "invalid" },
+              { "@id": "number", "lower": 1, "upper": "1.0.0" },
+              { "@id": "reversed", "lower": "4.0.0", "upper": "3.0.0" },
+              { "@id": "inline", "lower": "3.0.0", "upper": "3.0.0", "items": [
+                { "catalogEntry": { "version": "3.0.0" } }
+              ] }
+            ] }
+            """;
+
+        // Act
+        var result = NugetReleaseNotesParser.ParseRegistrationIndex(ToStream(json), NuGetVersion.Parse("1.0.0"), NuGetVersion.Parse("2.0.0"));
+
+        // Assert
+        Assert.Equal(["https://feed/page/3.0.0/4.0.0.json", "missing", "invalid", "number", "reversed"], result.ExternalPageUrls);
+        Assert.Equal("3.0.0", Assert.Single(result.Leaves).Version.ToNormalizedString());
     }
 
     [Fact]

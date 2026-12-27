@@ -54,7 +54,9 @@ public sealed class NugetReleaseNotesFetcher(
         var lowerId = packageName.ToLowerInvariant();
         var cacheContext = HttpSourceCacheContext.Create(nugetCache, isFirstAttempt: true);
 
-        var leaves = await FetchRegistrationLeavesAsync(httpSource, registrationsBaseUrl, lowerId, cacheContext, cancellationToken);
+        var leaves = await FetchRegistrationLeavesAsync(
+            httpSource, registrationsBaseUrl, lowerId, fromVersion?.MapToNuGetVersion(), toVersion.MapToNuGetVersion(), cacheContext, cancellationToken
+        );
 
         var versions = SelectVersions(leaves, fromVersion, toVersion);
 
@@ -196,6 +198,8 @@ public sealed class NugetReleaseNotesFetcher(
         HttpSource httpSource,
         Uri registrationsBaseUrl,
         string lowerId,
+        NuGetVersion? from,
+        NuGetVersion to,
         HttpSourceCacheContext cacheContext,
         CancellationToken cancellationToken
     )
@@ -207,7 +211,7 @@ public sealed class NugetReleaseNotesFetcher(
             indexUrl,
             $"release_notes_registration_{lowerId}_index",
             cacheContext,
-            NugetReleaseNotesParser.ParseRegistrationIndex,
+            stream => NugetReleaseNotesParser.ParseRegistrationIndex(stream, from, to),
             cancellationToken
         );
 
