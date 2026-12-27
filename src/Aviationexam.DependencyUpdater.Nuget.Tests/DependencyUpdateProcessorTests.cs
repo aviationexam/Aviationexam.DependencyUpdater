@@ -49,7 +49,7 @@ public sealed class DependencyUpdateProcessorTests
         // Act
         var result = _processor.ProcessDependencySet(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             packageFlags,
             dependenciesToCheck,
             dependencySet
@@ -92,7 +92,7 @@ public sealed class DependencyUpdateProcessorTests
         // Act
         var result = _processor.ProcessDependencySet(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             packageFlags,
             dependenciesToCheck,
             dependencySet
@@ -153,7 +153,7 @@ public sealed class DependencyUpdateProcessorTests
         // Act
         var result = _processor.ProcessDependencySet(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             packageFlags,
             dependenciesToCheck,
             dependencySet
@@ -226,7 +226,7 @@ public sealed class DependencyUpdateProcessorTests
         // Act
         var result = _processor.ProcessDependencySet(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             packageFlags,
             dependenciesToCheck,
             dependencySet
@@ -281,7 +281,7 @@ public sealed class DependencyUpdateProcessorTests
         // Act
         var result = _processor.ProcessDependencySet(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             packageFlags,
             dependenciesToCheck,
             dependencySet
@@ -326,7 +326,7 @@ public sealed class DependencyUpdateProcessorTests
         // Act - Process the same dependency set twice
         _processor.ProcessDependencySet(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             packageFlags,
             dependenciesToCheck,
             dependencySet
@@ -336,7 +336,7 @@ public sealed class DependencyUpdateProcessorTests
 
         _processor.ProcessDependencySet(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             packageFlags,
             dependenciesToCheck,
             dependencySet
@@ -367,7 +367,7 @@ public sealed class DependencyUpdateProcessorTests
         // Act
         var result = _processor.ProcessDependenciesToUpdate(
             ignoreResolver,
-            currentVersions,
+            new PackageBaselines(currentVersions, currentVersions),
             dependenciesToUpdate
         );
 
