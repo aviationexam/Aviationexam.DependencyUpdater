@@ -202,15 +202,15 @@ public sealed partial class ProjectEvaluator(
         return null;
     }
 
-    private static bool IsSupportedItem(XElement element) =>
-        element.Name.LocalName is "PackageReference" or "GlobalPackageReference" or "PackageVersion";
+    private static bool IsSupportedItem(
+        XElement element
+    ) => element.Name.LocalName is "PackageReference" or "GlobalPackageReference" or "PackageVersion";
 
     private static IReadOnlyCollection<string> GetItemNames(
         EvaluatedItem item,
         string attributeName,
         IReadOnlyDictionary<string, string> properties
-    ) =>
-    [
+    ) => [
         .. MsBuildExpression.Expand(item.Element.Attribute(attributeName)?.Value ?? string.Empty, properties)
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
     ];
@@ -227,8 +227,10 @@ public sealed partial class ProjectEvaluator(
         return value is null ? null : (MsBuildExpression.Expand(value, properties).Trim(), child is null);
     }
 
-    private static bool IsTrue(IReadOnlyDictionary<string, string> properties, string name) =>
-        string.Equals(properties.GetValueOrDefault(name), "true", StringComparison.OrdinalIgnoreCase);
+    private static bool IsTrue(
+        IReadOnlyDictionary<string, string> properties,
+        string name
+    ) => string.Equals(properties.GetValueOrDefault(name), "true", StringComparison.OrdinalIgnoreCase);
 
     private static IReadOnlyCollection<string> GetTargetFrameworks(IReadOnlyDictionary<string, string> properties)
     {

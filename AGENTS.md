@@ -77,6 +77,18 @@ dotnet run --project src/Aviationexam.DependencyUpdater/Aviationexam.DependencyU
 - End of line: CRLF
 - Space after cast: `(string) obj` not `(string)obj`
 - Insert final newline in all files
+- Do not break the line after the `=>` of an expression-bodied method. Put each parameter on its own line instead, and start the expression after `) =>`:
+
+```csharp
+// ✅ Correct
+private PackageVersion GetVersion(
+    ProjectPackage package
+) => package.Version;
+
+// ❌ Wrong
+private PackageVersion GetVersion(ProjectPackage package) =>
+    package.Version;
+```
 
 ### Modern C# Features
 - Use primary constructors: `public sealed class Foo(IBar bar, IBaz baz)`

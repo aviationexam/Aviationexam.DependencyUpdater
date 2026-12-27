@@ -306,11 +306,19 @@ public class GitSourceVersioningWorkspacePushTests
         public ISourceVersioning CreateSourceVersioning() => new GitSourceVersioningFactory(TimeProvider.System, NullLoggerFactory.Instance)
             .CreateSourceVersioning(UpdaterClone);
 
-        public string PushToUpdaterBranch(string authorName, string authorEmail, string file, string content, string message) =>
-            CommitAndPush(UpdaterBranch, authorName, authorEmail, file, content, message);
+        public string PushToUpdaterBranch(
+            string authorName,
+            string authorEmail,
+            string file,
+            string content,
+            string message
+        ) => CommitAndPush(UpdaterBranch, authorName, authorEmail, file, content, message);
 
-        public string PushToSourceBranch(string file, string content, string message) =>
-            CommitAndPush(SourceBranch, "Developer", "developer@example.com", file, content, message);
+        public string PushToSourceBranch(
+            string file,
+            string content,
+            string message
+        ) => CommitAndPush(SourceBranch, "Developer", "developer@example.com", file, content, message);
 
         private string CommitAndPush(string branch, string authorName, string authorEmail, string file, string content, string message)
         {
