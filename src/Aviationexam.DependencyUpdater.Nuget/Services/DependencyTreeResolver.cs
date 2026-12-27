@@ -72,12 +72,14 @@ public sealed class DependencyTreeResolver(
         }
     }
 
-    private static bool IsCentralVersion(NugetDependency dependency) =>
-        dependency.NugetFile.Type is ENugetFileType.DirectoryPackagesProps
+    private static bool IsCentralVersion(
+        NugetDependency dependency
+    ) => dependency.NugetFile.Type is ENugetFileType.DirectoryPackagesProps
         && dependency.NugetPackage is NugetPackageVersion;
 
-    private static bool IsUnconditionalCentralVersion(NugetDependency dependency) =>
-        dependency.NugetPackage is NugetPackageVersion { Condition: null or "" }
+    private static bool IsUnconditionalCentralVersion(
+        NugetDependency dependency
+    ) => dependency.NugetPackage is NugetPackageVersion { Condition: null or "" }
         && dependency.DeclarationConditions is null or { Count: 0 };
 
     private async Task<IReadOnlyDictionary<PackageDeclaration, HashSet<NugetTargetFramework>>> WalkTreesAsync(

@@ -32,13 +32,15 @@ public static class PackageDeclarationExtensions
         }
     }
 
-    internal static XAttribute? GetVersionAttribute(this XElement element) =>
-        element.Name.LocalName == "PackageReference" && element.Attribute("VersionOverride") is { } versionOverride
-            ? versionOverride
-            : element.Attribute("Version");
+    internal static XAttribute? GetVersionAttribute(
+        this XElement element
+    ) => element.Name.LocalName == "PackageReference" && element.Attribute("VersionOverride") is { } versionOverride
+        ? versionOverride
+        : element.Attribute("Version");
 
-    internal static (bool IsUpdate, bool IsVersionOverride) GetDeclarationAttributes(this XElement element) =>
-        (element.Attribute("Update") is not null, element.GetVersionAttribute()?.Name.LocalName == "VersionOverride");
+    internal static (bool IsUpdate, bool IsVersionOverride) GetDeclarationAttributes(
+        this XElement element
+    ) => (element.Attribute("Update") is not null, element.GetVersionAttribute()?.Name.LocalName == "VersionOverride");
 
     /// <summary>
     /// Finds the version of the declaration the dependency was parsed from.

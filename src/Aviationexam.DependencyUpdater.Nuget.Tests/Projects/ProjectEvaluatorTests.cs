@@ -596,8 +596,9 @@ public sealed class ProjectEvaluatorTests
         string items
     ) => $"<Project><PropertyGroup><TargetFrameworks>{targetFrameworks}</TargetFrameworks></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
 
-    internal static string CentralVersions(string items) =>
-        $"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
+    internal static string CentralVersions(
+        string items
+    ) => $"<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>{items}</ItemGroup></Project>";
 
     private static IEnumerable<EvaluatedPackage> Evaluate(InMemoryFileSystem fileSystem) => new ProjectEvaluator(
             fileSystem, NullLogger<ProjectEvaluator>.Instance, InMemoryFileSystem.RepositoryPath

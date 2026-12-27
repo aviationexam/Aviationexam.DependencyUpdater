@@ -651,8 +651,10 @@ public sealed class UpdateSelectionTests
         ["Project.csproj"] = Project($"{Net80};{Net100}", referencedPackages),
     });
 
-    private static string CentralVersion(Package package, string? condition = null) =>
-        $"<PackageVersion Include=\"{package.Name}\" Version=\"{package.Version.GetSerializedVersion()}\" Condition=\"{condition}\" />";
+    private static string CentralVersion(
+        Package package,
+        string? condition = null
+    ) => $"<PackageVersion Include=\"{package.Name}\" Version=\"{package.Version.GetSerializedVersion()}\" Condition=\"{condition}\" />";
 
     private static string CentralVersions(params string[] versions) => $"""
         <Project>
@@ -703,8 +705,7 @@ public sealed class UpdateSelectionTests
         InMemoryPackageFeed feed,
         IReadOnlyCollection<IgnoreEntry> ignoreEntries,
         NugetUpdaterContext context
-    ) =>
-    [
+    ) => [
         .. (await SelectCandidatesAsync(feed, ignoreEntries, context))
             .Select(x => new Package(x.NugetDependency.NugetPackage.GetPackageName(), new PackageVersion(x.PossiblePackageVersion.PackageVersion))),
     ];
