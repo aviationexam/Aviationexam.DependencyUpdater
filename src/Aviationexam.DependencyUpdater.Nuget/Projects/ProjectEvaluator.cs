@@ -3,6 +3,7 @@ using Aviationexam.DependencyUpdater.Interfaces;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
+using Aviationexam.DependencyUpdater.Nuget.Services;
 using Microsoft.Extensions.Logging;
 using NuGet.Frameworks;
 using NuGet.Versioning;
@@ -34,6 +35,7 @@ public sealed partial class ProjectEvaluator(
     private readonly Dictionary<string, XDocument> _documents = [];
     private readonly Dictionary<XElement, PackageDeclaration> _declarations = [];
     private readonly HashSet<string> _reportedExpressions = [];
+    private HashSet<string>? _assignedProperties;
 
     [GeneratedRegex(
         @"\$\(\[MSBuild\]::GetPathOfFileAbove\(\s*'?(?<name>(\$\(\w+\)|[^',()])+?)'?\s*(,\s*'?(?<directory>(\$\(\w+\)|[^'(),])*)'?\s*)?\)\)",
@@ -329,7 +331,8 @@ public sealed partial class ProjectEvaluator(
                 switch (element.Name.LocalName)
                 {
                     case "PropertyGroup" when AppliesToPackages(element, filePath) is var groupApplies and not false:
-                        var groupIsUsed = EvaluateCondition(element, filePath, properties) is true;
+                        // A condition that cannot be evaluated counts as true
+                        var groupIsUsed = EvaluateCondition(element, filePath, properties) is not false;
                         foreach (var property in element.Elements())
                         {
                             if (
@@ -340,7 +343,7 @@ public sealed partial class ProjectEvaluator(
                                 SetProperty(
                                     property,
                                     filePath,
-                                    isUsed: groupIsUsed && EvaluateCondition(property, filePath, properties) is true,
+                                    isUsed: groupIsUsed && EvaluateCondition(property, filePath, properties) is not false,
                                     isCertain,
                                     canDiffer: !isCertain || groupApplies is null || propertyApplies is null
                                 );
@@ -464,7 +467,7 @@ public sealed partial class ProjectEvaluator(
     /// <summary>
     /// Evaluates a condition that decides about packages. A package used only in one configuration is still a package of the project.
     /// </summary>
-    /// <returns>Null when the condition is unsupported, or when its result depends on the configuration.</returns>
+    /// <returns>Null when the condition is unsupported, or when its result depends on the configuration or on an unknown property.</returns>
     private bool? EvaluateItemCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties)
     {
         var result = EvaluateCondition(element, filePath, properties);
@@ -493,7 +496,8 @@ public sealed partial class ProjectEvaluator(
             ExpandFileSearches(condition, filePath, properties),
             properties,
             path => GetRepositoryPath(path, Path.GetDirectoryName(filePath)!) is { } repositoryPath
-                    && (fileSystem.Exists(GetFullPath(repositoryPath)) || fileSystem.DirectoryExists(GetFullPath(repositoryPath)))
+                    && (fileSystem.Exists(GetFullPath(repositoryPath)) || fileSystem.DirectoryExists(GetFullPath(repositoryPath))),
+            IsUnknownProperty
         );
 
         if (result is null)
@@ -502,6 +506,33 @@ public sealed partial class ProjectEvaluator(
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Checks whether nothing in the repository sets the property, so its value can come from the SDK, the environment or the command line.
+    /// </summary>
+    private bool IsUnknownProperty(string name)
+    {
+        _assignedProperties ??= FindAssignedProperties();
+
+        return !_assignedProperties.Contains(name);
+    }
+
+    private HashSet<string> FindAssignedProperties()
+    {
+        // The evaluator sets them from the target framework
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TargetFrameworkProperty, "TargetFrameworkIdentifier", "TargetFrameworkVersion" };
+
+        foreach (var pattern in new[] { "*.csproj", "*.props", "*.targets" })
+        {
+            foreach (var file in fileSystem.EnumerateFiles(_repositoryPath, pattern, NugetFinder.EnumerateFilesOptions))
+            {
+                var properties = LoadDocument(Path.GetRelativePath(_repositoryPath, file))?.Descendants().Where(x => x.Parent?.Name.LocalName == "PropertyGroup");
+                names.UnionWith(properties?.Select(x => x.Name.LocalName) ?? []);
+            }
+        }
+
+        return names;
     }
 
     private string Expand(

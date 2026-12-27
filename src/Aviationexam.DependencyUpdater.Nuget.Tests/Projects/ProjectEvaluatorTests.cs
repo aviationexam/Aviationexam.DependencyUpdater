@@ -437,6 +437,74 @@ public sealed class ProjectEvaluatorTests
     }
 
     [Theory]
+    [InlineData("'$(OS)' == 'Windows_NT'", true)]
+    [InlineData("!('$(OS)' == 'Windows_NT')", true)]
+    [InlineData("$(OS.StartsWith('Windows'))", true)]
+    [InlineData("'$(TargetFramework)' == 'net8.0' And '$(OS)' == 'Windows_NT'", false)]
+    [InlineData("'$(IsTestProject)' == 'true'", false)]
+    [InlineData("'$(TargetFrameworkIdentifier)' == '.NETFramework'", false)]
+    public void Evaluate_ConditionOnPropertySetOutsideRepository_KeepsPackage(string condition, bool isKept)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["tests/Directory.Build.props"] = "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>",
+            [ProjectPath] = Project("net10.0", $"""<PackageReference Include="A" Version="1.0.0" Condition="{condition}" />"""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal(isKept ? [new(Net100, A1)] : [], packages);
+    }
+
+    [Theory]
+    [InlineData("<PropertyGroup Condition=\"'$(OS)' == 'Windows_NT'\"><AVersion>1.0.0</AVersion></PropertyGroup>")]
+    [InlineData("<PropertyGroup Condition=\"!$(OS.StartsWith('Windows'))\"><AVersion>1.0.0</AVersion></PropertyGroup>")]
+    [InlineData("<PropertyGroup><AVersion Condition=\"'$(OS)' == 'Windows_NT'\">1.0.0</AVersion></PropertyGroup>")]
+    [InlineData("<PropertyGroup><AVersion>2.0.0</AVersion><AVersion Condition=\"'$(OS)' == 'Windows_NT'\">1.0.0</AVersion></PropertyGroup>")]
+    public void Evaluate_VersionPropertyUnderUnknownCondition_UsesItsValue(string propertyGroup)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = $"<Project>{propertyGroup}</Project>",
+            [ProjectPath] = Project("net10.0", """<PackageReference Include="A" Version="$(AVersion)" />"""),
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal([new(Net100, A1)], packages);
+    }
+
+    [Fact]
+    public void Evaluate_TargetFrameworkAddedUnderUnknownCondition_KeepsItsPackages()
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            [ProjectPath] = """
+                <Project>
+                  <PropertyGroup>
+                    <TargetFrameworks>net10.0</TargetFrameworks>
+                    <TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">$(TargetFrameworks);net8.0</TargetFrameworks>
+                  </PropertyGroup>
+                  <ItemGroup><PackageReference Include="A" Version="1.0.0" Condition="'$(TargetFramework)' == 'net8.0'" /></ItemGroup>
+                </Project>
+                """,
+        };
+
+        // Act
+        var packages = Evaluate(fileSystem);
+
+        // Assert
+        Assert.Equal([new(Net80, A1)], packages);
+    }
+
+    [Theory]
     [InlineData("<Choose><When Condition=\"HasTrailingSlash('shared')\"><PropertyGroup><UseA>false</UseA></PropertyGroup></When><Otherwise><PropertyGroup><UseA>true</UseA></PropertyGroup></Otherwise></Choose>", true)]
     [InlineData("<PropertyGroup><UseA>false</UseA></PropertyGroup><PropertyGroup Condition=\"HasTrailingSlash('shared')\"><UseA>true</UseA></PropertyGroup>", true)]
     [InlineData("<PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><UseA>true</UseA></PropertyGroup>", true)]
