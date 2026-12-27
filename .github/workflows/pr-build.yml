@@ -46,6 +46,7 @@ jobs:
         if: steps.changes.outputs.proxy_only != 'true'
         run: dotnet build --no-restore --nologo --configuration Release
       - name: Test
+        if: steps.changes.outputs.proxy_only != 'true'
         run: dotnet test --no-build --configuration Release
         timeout-minutes: 10
 
