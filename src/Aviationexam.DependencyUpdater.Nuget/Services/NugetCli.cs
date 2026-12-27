@@ -1,6 +1,8 @@
 using Aviationexam.DependencyUpdater.Nuget.Configurations;
 using Aviationexam.DependencyUpdater.Nuget.Models;
 using Microsoft.Extensions.Logging;
+using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
@@ -15,6 +17,8 @@ public class NugetCli(
     ILogger<NugetCli> logger
 )
 {
+    private static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(10);
+
     public async Task<bool> Restore(
         string workingDirectory,
         NugetAuthConfig authConfig,
@@ -73,12 +77,19 @@ public class NugetCli(
 
         process.Start();
 
-        // Optional: read logs to console/log
-        _ = Task.Run([SuppressMessage("ReSharper", "AccessToDisposedClosure")] async () =>
+        var outputLines = new ConcurrentQueue<string>();
+        var outputReader = Task.Run([SuppressMessage("ReSharper", "AccessToDisposedClosure")] async () =>
         {
             while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
             {
-                if (!string.IsNullOrWhiteSpace(line) && logger.IsEnabled(LogLevel.Trace))
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                outputLines.Enqueue(line);
+
+                if (logger.IsEnabled(LogLevel.Trace))
                 {
                     logger.LogTrace("[restore] {Line}", line);
                 }
@@ -106,6 +117,22 @@ public class NugetCli(
             process.Kill(entireProcessTree: true);
         });
 
-        return await tcs.Task;
+        var succeeded = await tcs.Task;
+        if (!succeeded)
+        {
+            // MSBuild nodes that outlive the restore can keep the output open, so the wait is limited
+            await Task.WhenAny(outputReader, Task.Delay(OutputDrainTimeout, cancellationToken));
+
+            // dotnet restore writes its errors to the standard output
+            foreach (var line in outputLines)
+            {
+                if (logger.IsEnabled(LogLevel.Error))
+                {
+                    logger.LogError("[restore] {Line}", line);
+                }
+            }
+        }
+
+        return succeeded;
     }
 }
