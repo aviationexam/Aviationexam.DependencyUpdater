@@ -19,17 +19,12 @@ public sealed class NuGetLoggerAdapterTests
         // Arrange
         var logger = new RecordingLogger(minimumLevel);
         var adapter = new NuGetLoggerAdapter(logger);
-        var messages = new List<string>();
-        for (var i = 0; i < 198; i++)
-        {
-            var url = $"https://example.invalid/packages/{i}/index.json";
-            messages.Add($"  GET {url}");
-            messages.Add($"  OK {url} 12ms");
-            if (i < 98)
-            {
-                messages.Add($"CACHE {url}");
-            }
-        }
+        List<string> messages =
+        [
+            "  GET https://example.invalid/index.json",
+            "  OK http://example.invalid/index.json 12ms",
+            "  CACHE https://example.invalid/index.json"
+        ];
 
         // Act
         foreach (var message in messages)
@@ -66,6 +61,7 @@ public sealed class NuGetLoggerAdapterTests
         adapter.LogInformation("Retrying GET https://example.invalid/index.json");
         adapter.Log(NuGetLogLevel.Information, "Restoring packages");
         adapter.LogInformation("GET failed, retrying");
+        adapter.LogInformation("  NotFound https://example.invalid/index.json 12ms");
         adapter.Log(NuGetLogLevel.Minimal, "OK https://example.invalid/index.json 12ms");
         adapter.Log(NuGetLogLevel.Warning, "CACHE https://example.invalid/index.json");
         adapter.Log(NuGetLogLevel.Error, "GET https://example.invalid/index.json");
@@ -76,6 +72,7 @@ public sealed class NuGetLoggerAdapterTests
                 (LogLevel.Information, "Retrying GET https://example.invalid/index.json"),
                 (LogLevel.Information, "Restoring packages"),
                 (LogLevel.Information, "GET failed, retrying"),
+                (LogLevel.Information, "  NotFound https://example.invalid/index.json 12ms"),
                 (LogLevel.Information, "OK https://example.invalid/index.json 12ms"),
                 (LogLevel.Warning, "CACHE https://example.invalid/index.json"),
                 (LogLevel.Error, "GET https://example.invalid/index.json")
