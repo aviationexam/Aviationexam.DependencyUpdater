@@ -462,41 +462,63 @@ public sealed class ProjectEvaluatorTests
     }
 
     [Theory]
-    [InlineData("<PropertyGroup Condition=\"'$(OS)' == 'Windows_NT'\"><AVersion>1.0.0</AVersion></PropertyGroup>")]
-    [InlineData("<PropertyGroup Condition=\"!$(OS.StartsWith('Windows'))\"><AVersion>1.0.0</AVersion></PropertyGroup>")]
-    [InlineData("<PropertyGroup><AVersion Condition=\"'$(OS)' == 'Windows_NT'\">1.0.0</AVersion></PropertyGroup>")]
-    [InlineData("<PropertyGroup><AVersion>1.0.0</AVersion><AVersion Condition=\"'$(OS)' == 'Windows_NT'\">2.0.0</AVersion></PropertyGroup>")]
-    [InlineData("<PropertyGroup><AVersion>2.0.0</AVersion><AVersion Condition=\"'$(OS)' != 'Windows_NT'\">1.0.0</AVersion></PropertyGroup>")]
-    [InlineData("<Choose><When Condition=\"'$(OS)' == 'Windows_NT'\"><PropertyGroup><AVersion>2.0.0</AVersion></PropertyGroup></When><Otherwise><PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup></Otherwise></Choose>")]
-    [InlineData("<Choose><When Condition=\"'$(OS)' != 'Windows_NT'\"><PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup></When><Otherwise><PropertyGroup><AVersion>2.0.0</AVersion></PropertyGroup></Otherwise></Choose>")]
-    [InlineData("<PropertyGroup><AVersion>2.0.0</AVersion></PropertyGroup><Import Project=\"A.props\" Condition=\"'$(OS)' != 'Windows_NT'\" />")]
-    [InlineData("<PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup><Import Project=\"A2.props\" Condition=\"'$(OS)' == 'Windows_NT'\" />")]
-    public void Evaluate_VersionPropertyUnderUnknownCondition_PrefersValueWithoutUnknownProperty(string properties)
+    [InlineData("""<AVersion Condition="'$(OS)' == 'Windows_NT'">1.0.0</AVersion>""", 1)]
+    [InlineData("""<AVersion Condition="!$(OS.StartsWith('Windows'))">1.0.0</AVersion>""", 1)]
+    [InlineData("""<AVersion>1.0.0</AVersion><AVersion Condition="'$(OS)' == 'Windows_NT'">2.0.0</AVersion>""", 1, 2)]
+    [InlineData("""<AVersion>2.0.0</AVersion><AVersion Condition="'$(OS)' != 'Windows_NT'">1.0.0</AVersion>""", 1)]
+    [InlineData("""<AVersion Condition="'$(OS)' == 'Windows_NT'">2.0.0</AVersion><AVersion Condition="'$(AVersion)' == ''">1.0.0</AVersion>""", 1, 2)]
+    [InlineData("""<AVersion>1.0.0</AVersion><IsWindows Condition="'$(OS)' == 'Windows_NT'">true</IsWindows><AVersion Condition="'$(IsWindows)' == 'true'">2.0.0</AVersion>""", 1, 2)]
+    public void Evaluate_VersionPropertyWithUnknownCondition_KeepsEachPossibleVersion(string properties, params int[] expectedMajors)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
         {
-            ["A.props"] = "<Project><PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup></Project>",
-            ["A2.props"] = "<Project><PropertyGroup><AVersion>2.0.0</AVersion></PropertyGroup></Project>",
-            ["Directory.Build.props"] = $"<Project>{properties}</Project>",
+            ["Directory.Build.props"] = $"<Project><PropertyGroup>{properties}</PropertyGroup></Project>",
             [ProjectPath] = Project("net10.0", """<PackageReference Include="A" Version="$(AVersion)" />"""),
         };
 
         // Act
-        var packages = Evaluate(fileSystem);
+        var packages = EvaluatePossiblePackages(fileSystem);
 
         // Assert
-        Assert.Equal([new(Net100, A1)], packages);
+        Assert.Equal(expectedMajors.Select(x => Package("A", x, 0, 0)), packages);
     }
 
     [Theory]
-    [InlineData("<TargetFrameworks>net10.0</TargetFrameworks><TargetFrameworks Condition=\"'$(OS)' == 'Windows_NT'\">$(TargetFrameworks);net8.0</TargetFrameworks>")]
-    [InlineData("<TargetFrameworks>net10.0</TargetFrameworks><TargetFrameworks Condition=\"'$(OS)' == 'Windows_NT'\">net8.0</TargetFrameworks>")]
-    [InlineData("<TargetFrameworks>net10.0;net8.0</TargetFrameworks><TargetFrameworks Condition=\"'$(OS)' == 'Windows_NT'\">net10.0</TargetFrameworks>")]
-    [InlineData("<TargetFrameworks>net10.0;net8.0</TargetFrameworks><TargetFrameworks Condition=\"'$(OS)' != 'Windows_NT'\">net10.0</TargetFrameworks>")]
-    [InlineData("<TargetFramework>net10.0</TargetFramework><TargetFramework Condition=\"'$(OS)' == 'Windows_NT'\">net8.0</TargetFramework>")]
-    [InlineData("<TargetFramework>net10.0</TargetFramework><TargetFrameworks Condition=\"'$(OS)' == 'Windows_NT'\">net8.0</TargetFrameworks>")]
-    public void Evaluate_TargetFrameworksUnderUnknownCondition_EvaluatesEachPossibleOne(string properties)
+    [InlineData("""<PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup><Import Project="A2.props" Condition="'$(OS)' == 'Windows_NT'" />""", 1)]
+    [InlineData("""<PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup><Import Project="A2.props" Condition="'$(OS)' != 'Windows_NT'" />""", 2, 1)]
+    [InlineData("""<Import Project="A2.props" Condition="'$(OS)' == 'Windows_NT'" /><Import Project="A2.props" Condition="'$(OS)' != 'Windows_NT'" />""", 2)]
+    [InlineData("""<PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup><Import Project="A2.props" Condition="'$(Configuration)' == 'Debug'" />""", 1)]
+    [InlineData("""<Choose><When Condition="'$(OS)' == 'Windows_NT'"><Import Project="A2.props" /></When><Otherwise><Import Project="A1.props" /></Otherwise></Choose>""", 1, 2)]
+    public void Evaluate_VersionPropertyInUnknownContainer_KeepsVersionWithoutUnknownProperty(string elements, params int[] expectedMajors)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["A1.props"] = "<Project><PropertyGroup><AVersion>1.0.0</AVersion></PropertyGroup></Project>",
+            ["A2.props"] = "<Project><PropertyGroup><AVersion>2.0.0</AVersion></PropertyGroup></Project>",
+            ["Directory.Build.props"] = $"<Project>{elements}</Project>",
+            [ProjectPath] = Project("net10.0", """<PackageReference Include="A" Version="$(AVersion)" />"""),
+        };
+
+        // Act
+        var packages = EvaluatePossiblePackages(fileSystem);
+
+        // Assert
+        Assert.Equal(expectedMajors.Select(x => Package("A", x, 0, 0)), packages);
+    }
+
+    [Theory]
+    [InlineData("""<TargetFrameworks>net10.0</TargetFrameworks><TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">$(TargetFrameworks);net8.0</TargetFrameworks>""")]
+    [InlineData("""<TargetFrameworks>net10.0</TargetFrameworks><TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net8.0</TargetFrameworks>""")]
+    [InlineData("""<TargetFrameworks>net10.0;net8.0</TargetFrameworks><TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net10.0</TargetFrameworks>""")]
+    [InlineData("""<TargetFrameworks>net10.0;net8.0</TargetFrameworks><TargetFrameworks Condition="'$(OS)' != 'Windows_NT'">net10.0</TargetFrameworks>""")]
+    [InlineData("""<TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net8.0</TargetFrameworks><TargetFrameworks Condition="'$(TargetFrameworks)' == ''">net10.0</TargetFrameworks>""")]
+    [InlineData("""<TargetFramework>net10.0</TargetFramework><TargetFramework Condition="'$(OS)' == 'Windows_NT'">net8.0</TargetFramework>""")]
+    [InlineData("""<TargetFramework>net10.0</TargetFramework><TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net8.0</TargetFrameworks>""")]
+    [InlineData("""<TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net8.0</TargetFrameworks><TargetFramework>net10.0</TargetFramework>""")]
+    [InlineData("""<TargetFrameworks>net10.0;net8.0</TargetFrameworks><Flag Condition="'$(OS)' == 'Windows_NT'">1</Flag><TargetFrameworks Condition="'$(Flag)' == '1'">net10.0</TargetFrameworks>""")]
+    public void Evaluate_TargetFrameworksWithUnknownCondition_EvaluatesEachPossibleOne(string properties)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
@@ -512,40 +534,43 @@ public sealed class ProjectEvaluatorTests
     }
 
     [Theory]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" Condition="'$(OS)' != 'Windows_NT'" />""", true)]
-    [InlineData("""<PackageReference Include="A"><Version Condition="'$(OS)' == 'Windows_NT'">1.0.0</Version></PackageReference>""", false)]
-    [InlineData("""<PackageReference Include="A"><Version Condition="!$(OS.StartsWith('Windows'))">1.0.0</Version></PackageReference>""", false)]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0"><Version Condition="'$(OS)' == 'Windows_NT'">2.0.0</Version></PackageReference>""", true)]
-    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Update="A"><Version Condition="'$(OS)' == 'Windows_NT'">2.0.0</Version></PackageReference>""", true)]
-    public void Evaluate_ItemWithUnknownCondition_KeepsPackage(string items, bool hasDeclaration)
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" Condition="'$(OS)' != 'Windows_NT'" />""", 1)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" Condition="'$(OS)' != 'Windows_NT'" /><PackageReference Include="A" Version="2.0.0" Condition="'$(OS)' == 'Windows_NT'" />""", 1, 2)]
+    [InlineData("""<PackageReference Include="A"><Version Condition="'$(OS)' == 'Windows_NT'">1.0.0</Version></PackageReference>""", 1)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0"><Version Condition="'$(OS)' == 'Windows_NT'">2.0.0</Version></PackageReference>""", 1, 2)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Update="A"><Version Condition="'$(OS)' == 'Windows_NT'">2.0.0</Version></PackageReference>""", 1, 2)]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" /><PackageReference Update="A"><Version Condition="'$(OS)' != 'Windows_NT'">2.0.0</Version></PackageReference>""", 2, 1)]
+    public void Evaluate_ItemWithUnknownCondition_KeepsEachPossibleVersion(string items, params int[] expectedMajors)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem { [ProjectPath] = Project("net10.0", items) };
 
         // Act
-        var packages = Evaluate(fileSystem);
+        var packages = EvaluatePossiblePackages(fileSystem);
 
         // Assert
-        Assert.Equal([new(Net100, A1, HasDeclaration: hasDeclaration)], packages);
+        Assert.Equal(expectedMajors.Select(x => Package("A", x, 0, 0)), packages);
     }
 
     [Theory]
-    [InlineData("""<ItemGroup><PackageReference Include="A" Version="1.0.0" Condition="'$(OS)' != 'Windows_NT'" /><PackageReference Include="A" Version="2.0.0" Condition="'$(OS)' == 'Windows_NT'" /></ItemGroup>""")]
-    [InlineData("""<Choose><When Condition="'$(OS)' != 'Windows_NT'"><ItemGroup><PackageReference Include="A" Version="1.0.0" /></ItemGroup></When><Otherwise><ItemGroup><PackageReference Include="A" Version="2.0.0" /></ItemGroup></Otherwise></Choose>""")]
-    [InlineData("""<ItemGroup><PackageReference Include="A" Version="1.0.0" /><PackageReference Update="A"><Version Condition="'$(OS)' == 'Windows_NT'">2.0.0</Version></PackageReference></ItemGroup>""")]
-    public void Evaluate_VersionsUnderUnknownCondition_KeepsEachAsAlternative(string items)
+    [InlineData("""<ManagePackageVersionsCentrally Condition="'$(OS)' == 'Windows_NT'">false</ManagePackageVersionsCentrally>""", "", 1)]
+    [InlineData("""<ImportDirectoryPackagesProps Condition="'$(OS)' == 'Windows_NT'">false</ImportDirectoryPackagesProps>""", "", 1)]
+    [InlineData("", """<VersionOverride Condition="'$(OS)' == 'Windows_NT'">2.0.0</VersionOverride>""", 1, 2)]
+    public void Evaluate_CentralVersionWithUnknownCondition_KeepsCentralVersion(string projectProperties, string metadata, params int[] expectedMajors)
     {
         // Arrange
         var fileSystem = new InMemoryFileSystem
         {
-            [ProjectPath] = $"<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>{items}</Project>",
+            ["Directory.Build.props"] = $"<Project><PropertyGroup>{projectProperties}</PropertyGroup></Project>",
+            ["Directory.Packages.props"] = CentralVersions("""<PackageVersion Include="A" Version="1.0.0" />"""),
+            [ProjectPath] = Project("net10.0", $"""<PackageReference Include="A">{metadata}</PackageReference>"""),
         };
 
         // Act
         var packages = EvaluatePossiblePackages(fileSystem);
 
         // Assert
-        Assert.Equal([A1, A2], packages);
+        Assert.Equal(expectedMajors.Select(x => Package("A", x, 0, 0)), packages);
     }
 
     [Theory]
