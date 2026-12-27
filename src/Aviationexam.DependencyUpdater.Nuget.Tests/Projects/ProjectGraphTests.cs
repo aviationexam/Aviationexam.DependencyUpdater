@@ -30,6 +30,7 @@ public sealed class ProjectGraphTests
     [InlineData(false)]
     public void FindConflict_SiblingDeclarations_ReportsConsumerForEitherOrder(bool libraryFirst)
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", $"""<PackageReference Include="B" Version="9.0.0" />{(libraryFirst ? LibraryReference + CoreReference : CoreReference + LibraryReference)}"""),
@@ -37,13 +38,19 @@ public sealed class ProjectGraphTests
             [CorePath] = Project("net10.0", """<PackageReference Include="A" Version="1.0.0" />"""),
         });
 
-        Assert.Equal(AppPath, new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)))?.Context.ProjectPath);
-        Assert.Equal(AppPath, new PackageVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)))?.Context.ProjectPath);
+        // Act
+        var libraryConflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+        var coreConflict = new PackageVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)));
+
+        // Assert
+        Assert.Equal(AppPath, libraryConflict?.Context.ProjectPath);
+        Assert.Equal(AppPath, coreConflict?.Context.ProjectPath);
     }
 
     [Fact]
     public void FindConflict_AlternativeDependencyVersions_ChecksEachAndItsUpdate()
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", """
@@ -54,9 +61,15 @@ public sealed class ProjectGraphTests
         });
         var versions = new PackageVersionSet(graph);
         var update = Update(graph, AppPath, A2, AtLeast(B10));
-        Assert.NotNull(versions.FindConflict(update));
+
+        // Act
+        var conflict = versions.FindConflict(update);
         versions.SetVersion(Update(graph, AppPath, B10) with { NugetDependency = Update(graph, AppPath, B10).NugetDependency with { DeclarationIndex = 1 } });
-        Assert.Null(versions.FindConflict(update));
+        var conflictAfterUpdate = versions.FindConflict(update);
+
+        // Assert
+        Assert.NotNull(conflict);
+        Assert.Null(conflictAfterUpdate);
     }
 
     [Theory]
@@ -102,18 +115,25 @@ public sealed class ProjectGraphTests
     [Fact]
     public void FindConflict_NearerDirectVersionWinsOverSiblingHigherVersion()
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", $"""<PackageReference Include="B" Version="9.0.0" />{LibraryReference}{CoreReference}"""),
             [LibraryPath] = Project("net10.0", """<PackageReference Include="A" Version="1.0.0" />"""),
             [CorePath] = Project("net10.0", """<PackageReference Include="B" Version="10.0.0" />"""),
         });
-        Assert.Equal(AppPath, new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)))?.Context.ProjectPath);
+
+        // Act
+        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+
+        // Assert
+        Assert.Equal(AppPath, conflict?.Context.ProjectPath);
     }
 
     [Fact]
     public void FindConflict_ConditionalPublicAlternative_FlowsWithoutPrivateAlternative()
     {
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", $"""<PackageReference Include="B" Version="9.0.0" />{LibraryReference}"""),
@@ -123,9 +143,14 @@ public sealed class ProjectGraphTests
                 """),
         });
         var declaration = new PackageDeclaration(LibraryPath, "A", 0);
+
+        // Act
+        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+
+        // Assert
         var app = Assert.Single(graph.GetNodes(declaration), x => x.Context.ProjectPath == AppPath);
         Assert.All(app.Packages["A"].Package.PossiblePackages, package => Assert.False(package.IsPrivate));
-        Assert.Equal(AppPath, new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)))?.Context.ProjectPath);
+        Assert.Equal(AppPath, conflict?.Context.ProjectPath);
     }
 
     [Fact]
@@ -184,15 +209,18 @@ public sealed class ProjectGraphTests
     [Fact]
     public void FindConflict_UnrelatedProjectUsesLowerVersion_AllowsUpdate()
     {
-        // Act
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", """<PackageReference Include="B" Version="9.0.0" />"""),
             [LibraryPath] = Project("net10.0", """<PackageReference Include="A" Version="1.0.0" />"""),
         });
 
+        // Act
+        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+
         // Assert
-        Assert.Null(new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10))));
+        Assert.Null(conflict);
     }
 
     [Theory]
@@ -200,15 +228,18 @@ public sealed class ProjectGraphTests
     [InlineData("""<PackageReference Include="A" Version="1.0.0"><PrivateAssets>all</PrivateAssets></PackageReference>""")]
     public void FindConflict_PrivatePackage_DoesNotReachReferencingProject(string packageReference)
     {
-        // Act
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             [AppPath] = Project("net10.0", $"""<PackageReference Include="B" Version="9.0.0" />{LibraryReference}"""),
             [LibraryPath] = Project("netstandard2.0", packageReference),
         });
 
+        // Act
+        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+
         // Assert
-        Assert.Null(new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10))));
+        Assert.Null(conflict);
     }
 
     [Fact]
@@ -259,7 +290,7 @@ public sealed class ProjectGraphTests
     [Fact]
     public void FindConflict_TransitivelyPinnedVersionIsTooLow_BlocksUpdate()
     {
-        // Act
+        // Arrange
         var graph = CreateGraph(new InMemoryFileSystem
         {
             ["Directory.Build.props"] = "<Project><PropertyGroup><CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled></PropertyGroup></Project>",
@@ -267,8 +298,11 @@ public sealed class ProjectGraphTests
             [AppPath] = Project("net10.0", """<PackageReference Include="A" />"""),
         });
 
+        // Act
+        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, "Directory.Packages.props", A2, AtLeast(B10)));
+
         // Assert
-        Assert.NotNull(new PackageVersionSet(graph).FindConflict(Update(graph, "Directory.Packages.props", A2, AtLeast(B10))));
+        Assert.NotNull(conflict);
     }
 
     [Theory]
