@@ -664,8 +664,9 @@ public sealed class UpdateSelectionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task IgnoredMajorBaseline_UsesOnlyConsumingProjects(bool sameProject)
+    public async Task IgnoredMajorBaseline_UsesOnlyConsumingProjectsAsync(bool sameProject)
     {
+        // Arrange
         var feed = new InMemoryPackageFeed
         {
             { A1, [] },
@@ -682,14 +683,17 @@ public sealed class UpdateSelectionTests
             ),
         });
 
+        // Act
         var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
 
+        // Assert
         Assert.Equal(sameProject ? [] : [A2], updates);
     }
 
     [Fact]
-    public async Task SharedTransitiveDependency_FlagsAreScopedToCandidate()
+    public async Task SharedTransitiveDependency_FlagsAreScopedToCandidateAsync()
     {
+        // Arrange
         var feed = new InMemoryPackageFeed
         {
             { A1, [] },
@@ -707,8 +711,10 @@ public sealed class UpdateSelectionTests
             ["Library/Library.csproj"] = Projects.ProjectEvaluatorTests.Project(Net100, "<PackageReference Include=\"C\" Version=\"1.0.0\" />"),
         });
 
+        // Act
         var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
 
+        // Assert
         Assert.Equal([C2], updates);
     }
 
