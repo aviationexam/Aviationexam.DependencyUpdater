@@ -516,7 +516,7 @@ public sealed partial class ProjectEvaluator(
     /// <summary>
     /// Evaluates a condition that decides about packages. A package used only in one configuration is still a package of the project.
     /// </summary>
-    /// <returns>Null when the condition is unsupported, or when its result depends on the configuration or on an unknown property.</returns>
+    /// <returns>Null when the condition cannot be evaluated, or when its result depends on the configuration.</returns>
     private bool? EvaluateItemCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties, EUnknownCondition unknownCondition)
     {
         var result = EvaluateCondition(element, filePath, properties, unknownCondition);
@@ -534,7 +534,7 @@ public sealed partial class ProjectEvaluator(
         return EvaluateCondition(element, filePath, releaseProperties, unknownCondition) == result ? result : null;
     }
 
-    /// <returns>Null when the condition is unsupported, or when its result depends on an unknown property.</returns>
+    /// <returns>Null when the condition cannot be evaluated. <see cref="EUnknownCondition.Opposite"/> always gives a result.</returns>
     private bool? EvaluateCondition(XElement element, string filePath, IReadOnlyDictionary<string, string> properties, EUnknownCondition unknownCondition)
     {
         if (element.GetCondition() is not { } condition)
