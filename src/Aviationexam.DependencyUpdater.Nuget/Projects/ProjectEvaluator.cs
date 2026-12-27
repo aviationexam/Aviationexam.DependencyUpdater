@@ -112,7 +112,7 @@ public sealed partial class ProjectEvaluator(
 
         var references = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
         var centralVersions = new Dictionary<string, IReadOnlyList<PackageItem>>(StringComparer.OrdinalIgnoreCase);
-        var projectReferences = new Dictionary<string, ProjectReference>();
+        var projectReferences = new Dictionary<string, (ProjectReference Reference, bool IsCertain)>();
 
         foreach (var item in items)
         {
@@ -160,7 +160,7 @@ public sealed partial class ProjectEvaluator(
             }
         }
 
-        return new EvaluatedProject(context, packages, [.. projectReferences.Values.Where(x => !x.IsBuildOnly)]);
+        return new EvaluatedProject(context, packages, [.. projectReferences.Values.Select(x => x.Reference).Where(x => !x.IsBuildOnly)]);
 
         void AddPackage(IEnumerable<ProjectPackage> possiblePackages)
         {
@@ -172,7 +172,7 @@ public sealed partial class ProjectEvaluator(
     }
 
     private void ApplyProjectReference(
-        Dictionary<string, ProjectReference> projectReferences,
+        Dictionary<string, (ProjectReference Reference, bool IsCertain)> projectReferences,
         EvaluatedItem item,
         string projectPath,
         IReadOnlyDictionary<string, string> properties
@@ -183,28 +183,41 @@ public sealed partial class ProjectEvaluator(
 
         foreach (var includedPath in GetProjectPaths(item, "Include", projectPath, properties).Except(GetProjectPaths(item, "Exclude", projectPath, properties)))
         {
-            if (fileSystem.Exists(GetFullPath(includedPath)))
-            {
-                projectReferences[includedPath] = new ProjectReference(
-                    includedPath,
-                    IsPrivate(privateAssets, defaultValue: false),
-                    IsBuildOnly(referenceOutputAssembly, defaultValue: false)
-                );
-            }
-            else
+            if (!fileSystem.Exists(GetFullPath(includedPath)))
             {
                 ReportUnsupported(includedPath, projectPath);
+                continue;
+            }
+
+            var reference = new ProjectReference(
+                includedPath,
+                IsPrivate(privateAssets, defaultValue: false),
+                IsBuildOnly(referenceOutputAssembly, defaultValue: false)
+            );
+
+            if (!projectReferences.TryGetValue(includedPath, out var existing) || existing.Reference.IsBuildOnly)
+            {
+                projectReferences[includedPath] = (reference, item.IsCertain);
+            }
+            else if (!existing.IsCertain && !reference.IsBuildOnly)
+            {
+                // NuGet uses the first reference to a project, so a later one matters only when the earlier ones may not apply
+                projectReferences[includedPath] = (reference with { IsPrivate = existing.Reference.IsPrivate && reference.IsPrivate }, item.IsCertain);
             }
         }
 
         foreach (var updatedPath in GetProjectPaths(item, "Update", projectPath, properties))
         {
-            if (projectReferences.TryGetValue(updatedPath, out var reference))
+            if (projectReferences.TryGetValue(updatedPath, out var existing))
             {
-                projectReferences[updatedPath] = reference with
+                var reference = existing.Reference;
+                projectReferences[updatedPath] = existing with
                 {
-                    IsPrivate = (item.IsCertain || reference.IsPrivate) && IsPrivate(privateAssets, reference.IsPrivate),
-                    IsBuildOnly = (item.IsCertain || reference.IsBuildOnly) && IsBuildOnly(referenceOutputAssembly, reference.IsBuildOnly),
+                    Reference = reference with
+                    {
+                        IsPrivate = (item.IsCertain || reference.IsPrivate) && IsPrivate(privateAssets, reference.IsPrivate),
+                        IsBuildOnly = (item.IsCertain || reference.IsBuildOnly) && IsBuildOnly(referenceOutputAssembly, reference.IsBuildOnly),
+                    },
                 };
             }
         }
@@ -260,7 +273,7 @@ public sealed partial class ProjectEvaluator(
             return
             [
                 .. fileSystem
-                    .EnumerateFiles(GetFullPath(directory), "*.csproj", new EnumerationOptions { RecurseSubdirectories = true })
+                    .EnumerateFiles(GetFullPath(directory), "*.*proj", new EnumerationOptions { RecurseSubdirectories = true })
                     .Select(x => Path.GetRelativePath(_repositoryPath, x))
                     .Where(x => Regex.IsMatch(
                         x.Replace(Path.DirectorySeparatorChar, '/'), $"^{expression}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)
@@ -405,7 +418,9 @@ public sealed partial class ProjectEvaluator(
 
         foreach (var child in item.Element.Elements().Where(x => x.Name.LocalName == name))
         {
-            var applies = EvaluateItemCondition(child, item.FilePath, properties, item.UnknownCondition);
+            var applies = child.GetCondition() is { } condition && ContainsProperty(condition, item.UncertainProperties)
+                ? null
+                : EvaluateItemCondition(child, item.FilePath, properties, item.UnknownCondition);
             if (applies is true)
             {
                 values.Clear();
@@ -417,8 +432,21 @@ public sealed partial class ProjectEvaluator(
             }
         }
 
-        return values.ConvertAll(x => x is null ? null : MsBuildExpression.Expand(x, properties).Trim());
+        return values.ConvertAll(x => x switch
+        {
+            null => null,
+            // An uncertain property can also be empty
+            _ when ContainsProperty(x, item.UncertainProperties) => string.Empty,
+            _ => MsBuildExpression.Expand(x, properties).Trim(),
+        });
     }
+
+    private static bool ContainsProperty(
+        string expression,
+        IReadOnlySet<string> properties
+    ) => properties.Any(x =>
+        expression.Contains($"$({x})", StringComparison.OrdinalIgnoreCase) || expression.Contains($"$({x}.", StringComparison.OrdinalIgnoreCase)
+    );
 
     private static bool IsTrue(
         IReadOnlyDictionary<string, string> properties,
@@ -629,9 +657,7 @@ public sealed partial class ProjectEvaluator(
             ? null
             : EvaluateItemCondition(element, filePath, properties, unknownCondition);
 
-        bool DependsOnUncertainProperty(string expression) => uncertainProperties.Any(x =>
-            expression.Contains($"$({x})", StringComparison.OrdinalIgnoreCase) || expression.Contains($"$({x}.", StringComparison.OrdinalIgnoreCase)
-        );
+        bool DependsOnUncertainProperty(string expression) => ContainsProperty(expression, uncertainProperties);
 
         // An unsupported condition keeps the package: an extra package blocks an update, a missing one lets a wrong update through
         IEnumerable<EvaluatedItem> GetItems(XElement itemGroup, string filePath, bool isCertain)
@@ -653,7 +679,7 @@ public sealed partial class ProjectEvaluator(
                     .Select(x => (Element: x, Applies: AppliesToPackages(x, filePath)))
                     .Where(x => x.Applies is true && isGroupCertain ||
                         x.Applies is not false && (x.Element.Attribute("Include") is not null || x.Element.Attribute("Update") is not null))
-                    .Select(x => new EvaluatedItem(x.Element, filePath, x.Applies is true && isGroupCertain, unknownCondition)),
+                    .Select(x => new EvaluatedItem(x.Element, filePath, x.Applies is true && isGroupCertain, unknownCondition, uncertainProperties)),
             ];
         }
 
@@ -884,7 +910,8 @@ public sealed partial class ProjectEvaluator(
         XElement Element,
         string FilePath,
         bool IsCertain,
-        EUnknownCondition UnknownCondition
+        EUnknownCondition UnknownCondition,
+        IReadOnlySet<string> UncertainProperties
     );
 
     private sealed record PackageItem(

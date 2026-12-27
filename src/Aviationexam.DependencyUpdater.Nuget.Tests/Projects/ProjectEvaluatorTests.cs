@@ -916,6 +916,7 @@ public sealed class ProjectEvaluatorTests
     [InlineData("""<ProjectReference Include="..\Core\Core.csproj" ReferenceOutputAssembly="$(IsEnabled)" />""", new string[0])]
     [InlineData("""<ProjectReference Include="..\..\..\Outside.csproj" />""", new string[0])]
     [InlineData("""<ProjectReference Include="..\Missing\*.csproj" />""", new string[0])]
+    [InlineData("""<ProjectReference Include="..\FSharp\*.fsproj" />""", new[] { "src/FSharp/FSharp.fsproj" })]
     public void Evaluate_ProjectReferences_AreAppliedLikeInMsBuild(string items, string[] expected)
     {
         // Arrange
@@ -925,6 +926,7 @@ public sealed class ProjectEvaluatorTests
             ["../Outside.csproj"] = Project("net10.0", ""),
             ["src/Core/Core.csproj"] = Project("net10.0", ""),
             ["src/Library/Library.csproj"] = Project("net10.0", ""),
+            ["src/FSharp/FSharp.fsproj"] = Project("net10.0", ""),
             [ProjectPath] = Project("net10.0", items),
         };
 
@@ -933,6 +935,58 @@ public sealed class ProjectEvaluatorTests
 
         // Assert
         Assert.Equal(expected, Assert.Single(projects).ProjectReferences.Select(x => x.ProjectPath));
+    }
+
+    [Theory]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" /><ProjectReference Include="..\Core\Core.csproj" PrivateAssets="all" />""", false)] // NuGet uses the first one
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" PrivateAssets="all" /><ProjectReference Include="..\Core\Core.csproj" />""", true)]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" PrivateAssets="all" Condition="'$(Configuration)' == 'Debug'" /><ProjectReference Include="..\Core\Core.csproj" />""", false)]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" /><ProjectReference Include="..\Core\Core.csproj" ReferenceOutputAssembly="false" Condition="'$(Configuration)' == 'Release'" />""", false)]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" ReferenceOutputAssembly="false" /><ProjectReference Include="..\Core\Core.csproj" PrivateAssets="all" />""", true)]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" PrivateAssets="all" Condition="'$(OS)' != 'Windows_NT'" /><ProjectReference Include="..\Core\Core.csproj" />""", false)]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" PrivateAssets="$(Visibility)" />""", false)]
+    [InlineData("""<ProjectReference Include="..\Core\Core.csproj" ReferenceOutputAssembly="$(IsBuildOrderOnly)" />""", false)]
+    public void Evaluate_ProjectReferenceDiffersByItemOrConfiguration_IsPrivateOnlyWhenNuGetAlwaysHidesIt(string items, bool isPrivate)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = """
+                <Project>
+                  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+                    <Visibility>all</Visibility>
+                    <IsBuildOrderOnly>false</IsBuildOrderOnly>
+                  </PropertyGroup>
+                </Project>
+                """,
+            ["src/Core/Core.csproj"] = Project("net10.0", ""),
+            [ProjectPath] = Project("net10.0", items),
+        };
+
+        // Act
+        var projects = EvaluateProjects(fileSystem);
+
+        // Assert
+        Assert.Equal([new ProjectReference("src/Core/Core.csproj", isPrivate, IsBuildOnly: false)], Assert.Single(projects).ProjectReferences);
+    }
+
+    [Theory]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0" PrivateAssets="$(Visibility)" />""")]
+    [InlineData("""<PackageReference Include="A" Version="1.0.0"><PrivateAssets Condition="'$(Visibility)' == 'all'">all</PrivateAssets></PackageReference>""")]
+    public void Evaluate_PrivateAssetsFromPropertyOfOneConfiguration_IsNotPrivate(string packageReference)
+    {
+        // Arrange
+        var fileSystem = new InMemoryFileSystem
+        {
+            ["Directory.Build.props"] = """<Project><PropertyGroup><Visibility Condition="'$(Configuration)' == 'Debug'">all</Visibility></PropertyGroup></Project>""",
+            [ProjectPath] = Project("net10.0", packageReference),
+        };
+
+        // Act
+        var projects = EvaluateProjects(fileSystem);
+
+        // Assert
+        Assert.False(Assert.Single(Assert.Single(projects).Packages.Values).IsPrivate);
     }
 
     [Fact]
