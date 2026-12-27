@@ -102,7 +102,7 @@ public sealed class DependencyTreeResolver(
         var level = context.ProjectGraph.Nodes
             .SelectMany(project => project.Packages.Values
                 .Where(x => x.Package.IsReferenced)
-                .SelectMany(x => x.Package.PossiblePackages)
+                .SelectMany(x => x.GetRestorablePackages())
                 .Select(x => new TreeNode(project, new Package(x.Name, x.Version)))
             )
             .ToHashSet();

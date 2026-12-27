@@ -20,6 +20,16 @@ public sealed record RestoredPackage(
 {
     public IReadOnlyList<ProjectPackage> Sources { get; init; } = [Package];
 
+    /// <summary>
+    /// The declared versions that can be restored. A version lower than the one another project always requires is never used.
+    /// </summary>
+    public IEnumerable<ProjectPackage> GetRestorablePackages()
+    {
+        var lowestVersion = GetVersion(x => x.Version);
+
+        return Package.PossiblePackages.Where(x => x.Version >= lowestVersion);
+    }
+
     // The highest version of the referenced projects is restored. Each project can select its lowest conditional version.
     public PackageVersion GetVersion(
         Func<ProjectPackage, PackageVersion> version
