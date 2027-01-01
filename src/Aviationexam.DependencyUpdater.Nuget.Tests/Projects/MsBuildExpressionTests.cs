@@ -25,6 +25,24 @@ public sealed class MsBuildExpressionTests
     [InlineData("!('$(TargetFramework)' == 'net10.0')", true)]
     [InlineData("'$(TargetFramework)|$(MSBuildProjectName)' == 'net8.0|Library'", true)]
     [InlineData("'$(Undefined)' == ''", true)]
+    [InlineData("'$(Undefined)' == 'true'", false)]
+    [InlineData("'$(Unknown)' == ''", null)]
+    [InlineData("'$(Unknown)' == 'true'", null)]
+    [InlineData("'true' == '$(Unknown)'", null)]
+    [InlineData("'$(Unknown)' != 'true'", null)]
+    [InlineData("'$(Unknown)' == 'true' and '$(TargetFramework)' == 'net10.0'", false)]
+    [InlineData("'$(Unknown)' == 'true' or '$(TargetFramework)' == 'net8.0'", true)]
+    [InlineData("!('$(Unknown)' == 'true')", null)]
+    [InlineData("!('$(Unknown)' != 'true' and '$(TargetFramework)' == 'net8.0')", null)]
+    [InlineData("!('$(Unknown)' != 'true' and '$(TargetFramework)' == 'net10.0')", true)]
+    [InlineData("Exists('$(Unknown)/file.props')", null)]
+    [InlineData("Exists('$(Unknown)/file.props') and '$(TargetFramework)' == 'net10.0'", false)]
+    [InlineData("$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', '$(Unknown)'))", null)]
+    [InlineData("$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', '$(Unknown)')) and '$(TargetFramework)' == 'net10.0'", false)]
+    [InlineData("$(Unknown.StartsWith('net8'))", null)]
+    [InlineData("$(Unknown.StartsWith('net8')) and '$(TargetFramework)' == 'net10.0'", false)]
+    [InlineData("'$(Unknown.StartsWith('net8'))' == 'true' and '$(TargetFramework)' == 'net10.0'", false)]
+    [InlineData("!$(Unknown.StartsWith('net8')) and '$(TargetFramework)' == 'net8.0'", null)]
     [InlineData("$(Enabled)", true)]
     [InlineData("$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))", true)]
     [InlineData("!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))", true)]
@@ -40,7 +58,7 @@ public sealed class MsBuildExpressionTests
     public void EvaluateCondition_ReturnsExpectedResult(string? condition, bool? expected)
     {
         // Act
-        var result = MsBuildExpression.EvaluateCondition(condition, Properties, path => path is "file.props");
+        var result = MsBuildExpression.EvaluateCondition(condition, Properties, path => path is "file.props", name => name is "Unknown");
 
         // Assert
         Assert.Equal(expected, result);
