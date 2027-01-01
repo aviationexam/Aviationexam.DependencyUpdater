@@ -14,6 +14,7 @@ public sealed class ProjectGraph
 {
     private readonly ILookup<string, EvaluatedProject> _projects;
     private readonly ILookup<PackageDeclaration, (ProjectNode Node, RestoredPackage Package)> _nodes;
+    private readonly ILookup<PackageDeclaration, (ProjectNode Node, RestoredPackage Package)> _replacedDeclarations;
     private IReadOnlySet<(ProjectContext Context, PackageDeclaration Declaration)>? _reachedPins;
 
     public static ProjectGraph Empty { get; } = new([]);
@@ -23,12 +24,15 @@ public sealed class ProjectGraph
     public ProjectGraph(IReadOnlyCollection<EvaluatedProject> projects)
     {
         _projects = projects.ToLookup(x => x.Context.ProjectPath);
-        Nodes = [.. projects.Select(x => CreateNode(x))];
+
+        var replacedDeclarations = new List<(PackageDeclaration Declaration, ProjectNode Node, RestoredPackage Package)>();
+        Nodes = [.. projects.Select(x => CreateNode(x, replacedDeclarations))];
         _nodes = Nodes
             .SelectMany(node => node.Packages.Values
                 .SelectMany(package => package.Package.Declarations.Distinct().Select(declaration => (Declaration: declaration, Node: node, Package: package)))
             )
             .ToLookup(x => x.Declaration, x => (x.Node, x.Package));
+        _replacedDeclarations = replacedDeclarations.ToLookup(x => x.Declaration, x => (x.Node, x.Package));
     }
 
     /// <summary>
@@ -39,6 +43,11 @@ public sealed class ProjectGraph
     ) => _nodes[declaration]
         .Where(x => _reachedPins is null || x.Package.Package.IsReferenced || _reachedPins.Contains((x.Node.Context, declaration)))
         .Select(x => x.Node);
+
+    /// <summary>
+    /// Gets the projects that reference the project with the declaration, but set their own version of the package.
+    /// </summary>
+    public IEnumerable<(ProjectNode Node, RestoredPackage Package)> GetReplacements(PackageDeclaration declaration) => _replacedDeclarations[declaration];
 
     public void SetReachedPins(IReadOnlySet<(ProjectContext Context, PackageDeclaration Declaration)> reachedPins) => _reachedPins = reachedPins;
 
@@ -56,13 +65,17 @@ public sealed class ProjectGraph
             .Select(x => new NugetTargetFramework(x)),
     ];
 
-    private ProjectNode CreateNode(EvaluatedProject project)
+    private ProjectNode CreateNode(
+        EvaluatedProject project,
+        List<(PackageDeclaration Declaration, ProjectNode Node, RestoredPackage Package)> replacedDeclarations
+    )
     {
         var packages = project.Packages.Values.ToDictionary(
             x => x.Name,
             x => new RestoredPackage(x, IsInherited: false),
             StringComparer.OrdinalIgnoreCase
         );
+        var node = new ProjectNode(project.Context, packages);
 
         var visitedProjects = new HashSet<string> { project.Context.ProjectPath };
         var references = new Queue<string>(project.ProjectReferences.Select(x => x.ProjectPath));
@@ -101,9 +114,18 @@ public sealed class ProjectGraph
                         },
                     };
                 }
-                else if (!restoredPackage.Package.IsReferenced)
+                else
                 {
-                    packages[package.Name] = restoredPackage with { Package = restoredPackage.Package with { IsReferenced = true } };
+                    if (!restoredPackage.Package.IsReferenced)
+                    {
+                        restoredPackage = restoredPackage with { Package = restoredPackage.Package with { IsReferenced = true } };
+                        packages[package.Name] = restoredPackage;
+                    }
+
+                    replacedDeclarations.AddRange(package.Declarations
+                        .Where(declaration => restoredPackage.Package.PossiblePackages.Any(x => x.Declaration != declaration))
+                        .Select(x => (x, node, restoredPackage))
+                    );
                 }
             }
 
@@ -113,7 +135,7 @@ public sealed class ProjectGraph
             }
         }
 
-        return new ProjectNode(project.Context, packages);
+        return node;
     }
 
     private EvaluatedProject? GetNearestTargetFramework(string projectPath, string targetFramework) => NuGetFrameworkUtility.GetNearest(

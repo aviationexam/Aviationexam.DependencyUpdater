@@ -70,7 +70,6 @@ public sealed class PackageUpdaterTests
             executeRestore: true,
             restoreDirectory: null,
             groups,
-            new Dictionary<string, IDictionary<string, PackageVersion>>(),
             new NugetUpdaterContext([], [dependency]),
             new Dictionary<NugetSource, NugetSourceRepository>(),
             new() { MaxCacheAge = null },
