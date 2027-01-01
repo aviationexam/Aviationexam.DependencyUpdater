@@ -6,4 +6,7 @@ namespace Aviationexam.DependencyUpdater.Nuget.Models;
 public record DependencyAnalysisResult(
     IReadOnlyDictionary<UpdateCandidate, IReadOnlyCollection<PossiblePackageVersion>> DependenciesToUpdate,
     IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> PackageFlags
-);
+)
+{
+    public IReadOnlyDictionary<UpdateCandidate, IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>>? CandidatePackageFlags { get; init; }
+}

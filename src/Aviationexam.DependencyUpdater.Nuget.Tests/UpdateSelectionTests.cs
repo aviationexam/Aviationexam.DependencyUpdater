@@ -661,6 +661,63 @@ public sealed class UpdateSelectionTests
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IgnoredMajorBaseline_UsesOnlyConsumingProjectsAsync(bool sameProject)
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(Net100, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var bReference = "<PackageReference Include=\"B\" Version=\"3.1.0\" />";
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["App/App.csproj"] = Projects.ProjectEvaluatorTests.Project(Net100, sameProject ? "" : bReference),
+            ["Library/Library.csproj"] = Projects.ProjectEvaluatorTests.Project(
+                Net100, $"<PackageReference Include=\"A\" Version=\"1.0.0\" />{(sameProject ? bReference : "")}"
+            ),
+        });
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
+
+        // Assert
+        Assert.Equal(sameProject ? [] : [A2], updates);
+    }
+
+    [Fact]
+    public async Task SharedTransitiveDependency_FlagsAreScopedToCandidateAsync()
+    {
+        // Arrange
+        var feed = new InMemoryPackageFeed
+        {
+            { A1, [] },
+            { A2, [new DependencySet(Net100, [AtLeast(B4)])] },
+            { C1, [] },
+            { C2, [new DependencySet(Net100, [AtLeast(B4)])] },
+            { B3, [] },
+            { B4, [] },
+        };
+        var context = ReadRepository(new InMemoryFileSystem
+        {
+            ["App/App.csproj"] = Projects.ProjectEvaluatorTests.Project(
+                Net100, "<PackageReference Include=\"A\" Version=\"1.0.0\" /><PackageReference Include=\"B\" Version=\"3.1.0\" />"
+            ),
+            ["Library/Library.csproj"] = Projects.ProjectEvaluatorTests.Project(Net100, "<PackageReference Include=\"C\" Version=\"1.0.0\" />"),
+        });
+
+        // Act
+        var updates = await SelectUpdatesAsync(feed, [IgnoreMajorOfB], context);
+
+        // Assert
+        Assert.Equal([C2], updates);
+    }
+
     private static NugetUpdaterContext ReadProjectsWithDifferentTargetFrameworks() => ReadRepository(new InMemoryFileSystem
     {
         ["Directory.Packages.props"] = CentralVersions(CentralVersion(A1), CentralVersion(B3)),

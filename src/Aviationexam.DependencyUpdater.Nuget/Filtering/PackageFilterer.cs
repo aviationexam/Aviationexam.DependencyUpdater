@@ -13,6 +13,9 @@ public sealed class PackageFilterer
     {
         foreach (var (dependency, possiblePackageVersions) in dependencyAnalysisResult.DependenciesToUpdate)
         {
+            var packageFlags = dependencyAnalysisResult.CandidatePackageFlags is { } candidateFlags
+                ? candidateFlags[dependency]
+                : dependencyAnalysisResult.PackageFlags;
             var newPossiblePackageVersions = possiblePackageVersions
                 .AsValueEnumerable()
                 .Where(possiblePackageVersion =>
@@ -21,7 +24,7 @@ public sealed class PackageFilterer
                         dependencySet.Packages.AsValueEnumerable().All(package =>
                             package.MinVersion is null
                             || (
-                                dependencyAnalysisResult.PackageFlags.TryGetValue(new Package(package.Id, package.MinVersion), out var frameworkFlags)
+                                packageFlags.TryGetValue(new Package(package.Id, package.MinVersion), out var frameworkFlags)
                                 && frameworkFlags.TryGetValue(new NugetTargetFramework(dependencySet.TargetFramework), out var flag)
                                 && flag is EDependencyFlag.Valid
                             )

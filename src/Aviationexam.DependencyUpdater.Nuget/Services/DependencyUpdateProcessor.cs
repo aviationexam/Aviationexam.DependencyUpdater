@@ -18,7 +18,7 @@ public sealed class DependencyUpdateProcessor(
     /// </summary>
     public DependencyProcessingResult ProcessDependenciesToUpdate(
         IgnoreResolver ignoreResolver,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersionsPerTargetFramework,
+        PackageBaselines currentPackageVersionsPerTargetFramework,
         IReadOnlyDictionary<UpdateCandidate, IReadOnlyCollection<PossiblePackageVersion>> dependencyToUpdate
     )
     {
@@ -65,7 +65,7 @@ public sealed class DependencyUpdateProcessor(
     /// </summary>
     public IReadOnlyCollection<Package> ProcessDependencySet(
         IgnoreResolver ignoreResolver,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersionsPerTargetFramework,
+        PackageBaselines currentPackageVersionsPerTargetFramework,
         IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> packageFlags,
         Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)> dependenciesToCheck,
         DependencySet compatibleDependencySet
@@ -124,7 +124,7 @@ public sealed class DependencyUpdateProcessor(
     /// </summary>
     private bool ProcessTargetFrameworks(
         IgnoreResolver ignoreResolver,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersionsPerTargetFramework,
+        PackageBaselines currentPackageVersionsPerTargetFramework,
         PackageDependencyInfo packageDependency,
         Package dependentPackage,
         IDictionary<NugetTargetFramework, EDependencyFlag> frameworkFlags,
@@ -162,7 +162,7 @@ public sealed class DependencyUpdateProcessor(
     /// </summary>
     private EDependencyFlag DetermineFrameworkFlag(
         IgnoreResolver ignoreResolver,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersionsPerTargetFramework,
+        PackageBaselines currentPackageVersionsPerTargetFramework,
         PackageDependencyInfo packageDependency,
         Package dependentPackage,
         NugetTargetFramework targetFramework
@@ -170,7 +170,7 @@ public sealed class DependencyUpdateProcessor(
     {
         if (
             IsAtCorrectVersion(
-                currentPackageVersionsPerTargetFramework,
+                currentPackageVersionsPerTargetFramework.Installed,
                 packageDependency.Id,
                 dependentPackage.Version,
                 targetFramework
@@ -183,7 +183,7 @@ public sealed class DependencyUpdateProcessor(
         var isDependencyIgnored = ignoredDependenciesResolver.IsDependencyIgnored(
             packageDependency,
             ignoreResolver,
-            currentPackageVersionsPerTargetFramework,
+            currentPackageVersionsPerTargetFramework.Declared,
             targetFramework
         );
 

@@ -2,10 +2,12 @@ using Aviationexam.DependencyUpdater.Common;
 using Aviationexam.DependencyUpdater.Nuget.Extensions;
 using Aviationexam.DependencyUpdater.Nuget.Helpers;
 using Aviationexam.DependencyUpdater.Nuget.Models;
+using Aviationexam.DependencyUpdater.Nuget.Projects;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ZLinq;
@@ -40,7 +42,7 @@ public sealed class DependencyAnalyzer(
         );
 
         // Resolve possible package versions
-        var possiblePackageVersionsResult = await ResolvePossiblePackageVersionsAsync(
+        var possiblePackageVersions = await ResolvePossiblePackageVersionsAsync(
             nugetUpdaterContext,
             sourceRepositories,
             ignoreResolver,
@@ -48,11 +50,52 @@ public sealed class DependencyAnalyzer(
             cancellationToken
         );
 
-        // Process dependencies to update
+        var metadata = new Dictionary<Package, PackageVersionWithDependencySets?>();
+        if (nugetUpdaterContext.ProjectGraph.Nodes.Count > 0)
+        {
+            var candidateFlags = new Dictionary<UpdateCandidate, IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>>();
+            foreach (var (candidate, versions) in possiblePackageVersions)
+            {
+                var nodes = nugetUpdaterContext.ProjectGraph.GetNodes(PackageDeclaration.Create(candidate.NugetDependency)).ToList();
+                var currentVersions = GetCurrentPackageVersions(nodes);
+                candidateFlags.Add(candidate, await ProcessFlagsAsync(
+                    ignoreResolver, currentVersions, new Dictionary<UpdateCandidate, IReadOnlyCollection<PossiblePackageVersion>> { [candidate] = versions },
+                    sourceRepositories, nugetUpdaterContext, metadata, cachingConfiguration, cancellationToken
+                ));
+            }
+
+            return new DependencyAnalysisResult(
+                possiblePackageVersions,
+                new Dictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>()
+            )
+            {
+                CandidatePackageFlags = candidateFlags,
+            };
+        }
+
+        var fallback = GetCurrentPackageVersions(nugetUpdaterContext.Dependencies);
+        var packageFlags = await ProcessFlagsAsync(
+            ignoreResolver, new PackageBaselines(fallback, fallback), possiblePackageVersions,
+            sourceRepositories, nugetUpdaterContext, metadata, cachingConfiguration, cancellationToken
+        );
+        return new DependencyAnalysisResult(possiblePackageVersions, packageFlags);
+    }
+
+    private async Task<IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>>> ProcessFlagsAsync(
+        IgnoreResolver ignoreResolver,
+        PackageBaselines currentVersions,
+        IReadOnlyDictionary<UpdateCandidate, IReadOnlyCollection<PossiblePackageVersion>> possiblePackageVersions,
+        IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
+        NugetUpdaterContext nugetUpdaterContext,
+        IDictionary<Package, PackageVersionWithDependencySets?> metadata,
+        CachingConfiguration cachingConfiguration,
+        CancellationToken cancellationToken
+    )
+    {
         var processingResult = dependencyUpdateProcessor.ProcessDependenciesToUpdate(
             ignoreResolver,
-            possiblePackageVersionsResult.CurrentPackageVersions,
-            possiblePackageVersionsResult.DependencyToUpdate
+            currentVersions,
+            possiblePackageVersions
         );
 
         var packageFlags = processingResult.PackageFlags;
@@ -62,25 +105,23 @@ public sealed class DependencyAnalyzer(
         // Process dependencies to check
         await ProcessDependenciesToCheckAsync(
             ignoreResolver,
-            possiblePackageVersionsResult.CurrentPackageVersions,
+            currentVersions,
             packageFlags,
             dependenciesToCheck,
             sourceRepositories,
             nugetUpdaterContext,
             dependentPackages,
+            metadata,
             cachingConfiguration,
             cancellationToken
         );
 
         ResolveUnknownFlags(dependentPackages, packageFlags);
 
-        return new DependencyAnalysisResult(
-            possiblePackageVersionsResult.DependencyToUpdate,
-            packageFlags
-        );
+        return packageFlags;
     }
 
-    private async Task<ResolvePossiblePackageVersionsResult> ResolvePossiblePackageVersionsAsync(
+    private async Task<IReadOnlyDictionary<UpdateCandidate, IReadOnlyCollection<PossiblePackageVersion>>> ResolvePossiblePackageVersionsAsync(
         NugetUpdaterContext nugetUpdaterContext,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         IgnoreResolver ignoreResolver,
@@ -158,12 +199,9 @@ public sealed class DependencyAnalyzer(
             }
         });
 
-        return new ResolvePossiblePackageVersionsResult(
-            results.AsValueEnumerable()
+        return results.AsValueEnumerable()
                 .OrderBy(r => r.Key.NugetDependency.NugetPackage.GetPackageName())
-                .ToDictionary(),
-            GetCurrentPackageVersions(nugetUpdaterContext.Dependencies)
-        );
+                .ToDictionary();
     }
 
     /// <summary>
@@ -184,39 +222,70 @@ public sealed class DependencyAnalyzer(
             }
 
             var packageName = dependency.NugetPackage.GetPackageName();
-            if (!currentPackageVersions.TryGetValue(packageName, out var frameworkVersions))
-            {
-                frameworkVersions = new Dictionary<string, PackageVersion>();
-                currentPackageVersions[packageName] = frameworkVersions;
-            }
-
             foreach (var targetFramework in dependency.TargetFrameworks.AsValueEnumerable().Select(x => x.TargetFramework))
             {
-                if (!frameworkVersions.TryGetValue(targetFramework, out var knownVersion) || version < knownVersion)
-                {
-                    frameworkVersions[targetFramework] = version;
-                }
+                AddVersion(currentPackageVersions, packageName, targetFramework, version);
             }
         }
 
         return currentPackageVersions;
     }
 
+    private static PackageBaselines GetCurrentPackageVersions(
+        IReadOnlyCollection<ProjectNode> nodes
+    )
+    {
+        var versions = new Dictionary<string, IDictionary<string, PackageVersion>>(StringComparer.OrdinalIgnoreCase);
+        var installed = new Dictionary<string, IDictionary<string, PackageVersion>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in nodes)
+        {
+            foreach (var restored in node.Packages.Values)
+            {
+                var framework = node.Context.TargetFramework;
+                var version = restored.GetVersion(x => x.Version);
+                AddVersion(versions, restored.Package.Name, framework, version);
+                if (restored.Package.IsReferenced)
+                {
+                    AddVersion(installed, restored.Package.Name, framework, version);
+                }
+            }
+        }
+
+        return new PackageBaselines(versions, installed);
+    }
+
+    private static void AddVersion(
+        Dictionary<string, IDictionary<string, PackageVersion>> versions,
+        string packageName,
+        string framework,
+        PackageVersion version
+    )
+    {
+        if (!versions.TryGetValue(packageName, out var frameworks))
+        {
+            frameworks = new Dictionary<string, PackageVersion>();
+            versions.Add(packageName, frameworks);
+        }
+
+        if (!frameworks.TryGetValue(framework, out var current) || version < current)
+        {
+            frameworks[framework] = version;
+        }
+    }
+
     private async Task ProcessDependenciesToCheckAsync(
         IgnoreResolver ignoreResolver,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersionsPerTargetFramework,
+        PackageBaselines currentPackageVersionsPerTargetFramework,
         IDictionary<Package, IDictionary<NugetTargetFramework, EDependencyFlag>> packageFlags,
         Queue<(Package Package, IReadOnlyCollection<NugetTargetFramework> NugetTargetFrameworks)> dependenciesToCheck,
         IReadOnlyDictionary<NugetSource, NugetSourceRepository> sourceRepositories,
         NugetUpdaterContext context,
         IDictionary<(Package Package, NugetTargetFramework TargetFramework), List<Package>> dependentPackages,
+        IDictionary<Package, PackageVersionWithDependencySets?> packagesMetadata,
         CachingConfiguration cachingConfiguration,
         CancellationToken cancellationToken
     )
     {
-        // The same package is checked once per target framework
-        var packagesMetadata = new Dictionary<Package, PackageVersionWithDependencySets?>();
-
         while (dependenciesToCheck.TryDequeue(out var item))
         {
             var (package, targetFrameworks) = item;
@@ -251,7 +320,7 @@ public sealed class DependencyAnalyzer(
 
     private void ProcessPackageMetadata(
         IgnoreResolver ignoreResolver,
-        IReadOnlyDictionary<string, IDictionary<string, PackageVersion>> currentPackageVersionsPerTargetFramework,
+        PackageBaselines currentPackageVersionsPerTargetFramework,
         Package package,
         IReadOnlyCollection<NugetTargetFramework> targetFrameworks,
         PackageVersionWithDependencySets packageVersion,
