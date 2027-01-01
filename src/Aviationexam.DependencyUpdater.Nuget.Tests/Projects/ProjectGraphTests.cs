@@ -39,8 +39,8 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var libraryConflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
-        var coreConflict = new PackageVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)));
+        var libraryConflict = CreateVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+        var coreConflict = CreateVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)));
 
         // Assert
         Assert.Equal(AppPath, libraryConflict?.Context.ProjectPath);
@@ -59,7 +59,7 @@ public sealed class ProjectGraphTests
                 <PackageReference Update="B" Version="9.0.0" Condition="'$(Configuration)' == 'Release'" />
                 """),
         });
-        var versions = new PackageVersionSet(graph);
+        var versions = CreateVersionSet(graph);
         var update = Update(graph, AppPath, A2, AtLeast(B10));
 
         // Act
@@ -124,7 +124,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
 
         // Assert
         Assert.Equal(AppPath, conflict?.Context.ProjectPath);
@@ -145,7 +145,7 @@ public sealed class ProjectGraphTests
         var declaration = new PackageDeclaration(LibraryPath, "A", 0);
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
 
         // Assert
         var app = Assert.Single(graph.GetNodes(declaration), x => x.Context.ProjectPath == AppPath);
@@ -198,7 +198,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
 
         // Assert
         Assert.NotNull(conflict);
@@ -217,7 +217,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
 
         // Assert
         Assert.Null(conflict);
@@ -236,7 +236,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, LibraryPath, A2, AtLeast(B10)));
 
         // Assert
         Assert.Null(conflict);
@@ -250,7 +250,7 @@ public sealed class ProjectGraphTests
         {
             [AppPath] = Project("net10.0", """<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="B" Version="9.0.0" />"""),
         });
-        var packageVersions = new PackageVersionSet(graph);
+        var packageVersions = CreateVersionSet(graph);
         var updateOfA = Update(graph, AppPath, A2, AtLeast(B10));
         var conflictBeforeUpdateOfB = packageVersions.FindConflict(updateOfA);
 
@@ -281,7 +281,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, "Directory.Packages.props", A2, AtLeast(B9)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, "Directory.Packages.props", A2, AtLeast(B9)));
 
         // Assert
         Assert.Equal("net8.0", conflict?.Context.TargetFramework);
@@ -299,7 +299,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, "Directory.Packages.props", A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, "Directory.Packages.props", A2, AtLeast(B10)));
 
         // Assert
         Assert.NotNull(conflict);
@@ -320,7 +320,7 @@ public sealed class ProjectGraphTests
             [AppPath] = Project("net10.0", """<PackageReference Include="B" VersionOverride="1.0.0" /><PackageReference Include="C" VersionOverride="9.0.0" />"""),
         });
         graph.SetReachedPins(new HashSet<(ProjectContext, PackageDeclaration)>());
-        var versions = new PackageVersionSet(graph);
+        var versions = CreateVersionSet(graph);
         var pin = Update(graph, props, A2, AtLeast(Package("C", 10, 0, 0)));
         var parent = Update(graph, AppPath, Package("B", 2, 0, 0), AtLeast(pinFirst ? A2 : Package("A", 1, 0, 0)));
         var first = pinFirst ? pin : parent;
@@ -350,7 +350,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, packageName is "A" ? AppPath : CorePath, Package(packageName, 2, 0, 0), AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, packageName is "A" ? AppPath : CorePath, Package(packageName, 2, 0, 0), AtLeast(B10)));
 
         // Assert
         Assert.Null(conflict);
@@ -369,7 +369,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, LibraryPath, Package(packageName, 10, 0, 0)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, LibraryPath, Package(packageName, 10, 0, 0)));
 
         // Assert
         Assert.Equal(isConflict ? AppPath : null, conflict?.Context.ProjectPath);
@@ -387,7 +387,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)));
 
         // Assert
         Assert.Equal(LibraryPath, conflict?.Context.ProjectPath);
@@ -402,7 +402,7 @@ public sealed class ProjectGraphTests
             [AppPath] = Project("net10.0", $"""<PackageReference Include="A" Version="1.0.0" />{LibraryReference}"""),
             [LibraryPath] = Project("net10.0", """<PackageReference Include="A" Version="1.0.0" />"""),
         });
-        var versions = new PackageVersionSet(graph);
+        var versions = CreateVersionSet(graph);
         var libraryUpdate = Update(graph, LibraryPath, A2);
 
         // Act
@@ -430,7 +430,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, props, A2));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, props, A2));
 
         // Assert
         Assert.Equal(isConflict ? AppPath : null, conflict?.Context.ProjectPath);
@@ -451,7 +451,7 @@ public sealed class ProjectGraphTests
         });
 
         // Act
-        var conflict = new PackageVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)));
+        var conflict = CreateVersionSet(graph).FindConflict(Update(graph, CorePath, A2, AtLeast(B10)));
 
         // Assert
         Assert.Equal(AppPath, conflict?.Context.ProjectPath);
@@ -558,6 +558,10 @@ public sealed class ProjectGraphTests
                 .SelectMany(x => evaluator.Evaluate(Path.GetRelativePath(InMemoryFileSystem.RepositoryPath, x), [])),
         ]);
     }
+
+    private static PackageVersionSet CreateVersionSet(
+        ProjectGraph graph
+    ) => new(graph, new Dictionary<Package, PackageVersionWithDependencySets?>());
 
     /// <summary>
     /// Creates an update that has the same dependencies in every target framework.
