@@ -11,11 +11,13 @@ namespace Aviationexam.DependencyUpdater.Nuget.Projects;
 /// <param name="Version">The declared version</param>
 /// <param name="Declaration">Identifies the version attribute when known. Only declarations discovered by the update parsers are editable.</param>
 /// <param name="IsReferenced">False for a central version that only pins a transitive dependency</param>
+/// <param name="IsPrivate">True when the package does not flow to projects that reference this project</param>
 public sealed record ProjectPackage(
     string Name,
     PackageVersion Version,
     PackageDeclaration? Declaration,
-    bool IsReferenced
+    bool IsReferenced,
+    bool IsPrivate = false
 )
 {
     /// <summary>
