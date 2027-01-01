@@ -198,7 +198,7 @@ public sealed class ProjectEvaluatorTests
     {
         { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Remove="A" />""", [] },
         { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="B" Version="2.0.0" /><PackageReference Remove="A;B" />""", [] },
-        { """<PackageReference Include="$(PackageName)" Version="1.0.0" />""", [new(Net100, Package("Named", 1, 0, 0))] },
+        { """<PackageReference Include="$(PackageName)" Version="1.0.0" />""", [new(Net100, Package("Named", 1, 0, 0), HasDeclaration: false)] },
         { """<PackageReference Include="A" Version="1.0.0" /><PackageReference Include="A" Version="2.0.0" />""", [new(Net100, A1)] },
         { """<PackageReference Update="A" Version="2.0.0" />""", [] },
         { """<PackageReference Include="A" /><PackageReference Update="A" VersionOverride="2.0.0" />""", [new(Net100, A2)] },

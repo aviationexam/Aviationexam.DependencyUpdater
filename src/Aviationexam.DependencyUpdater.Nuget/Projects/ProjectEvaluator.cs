@@ -33,7 +33,7 @@ public sealed partial class ProjectEvaluator(
 
     private readonly string _repositoryPath = Path.GetFullPath(repositoryPath);
     private readonly Dictionary<string, XDocument> _documents = [];
-    private readonly Dictionary<XElement, PackageDeclaration> _declarations = [];
+    private readonly Dictionary<XElement, IReadOnlyCollection<PackageDeclaration>> _declarations = [];
     private readonly HashSet<string> _reportedExpressions = [];
     private HashSet<string>? _assignedProperties;
 
@@ -165,9 +165,10 @@ public sealed partial class ProjectEvaluator(
     {
         var versionOverride = item.Element.Name.LocalName == "PackageReference" ? GetMetadata(item, "VersionOverride", properties) : null;
         var metadata = versionOverride ?? GetMetadata(item, "Version", properties);
+        var declarations = metadata is { IsAttribute: true } ? _declarations.GetValueOrDefault(item.Element, []) : [];
         var packageItem = new PackageItem(
             ParseVersion(metadata?.Value, item.FilePath),
-            metadata is { IsAttribute: true } ? _declarations.GetValueOrDefault(item.Element) : null,
+            Declaration: null,
             item.IsCertain,
             versionOverride is not null
         );
@@ -179,7 +180,7 @@ public sealed partial class ProjectEvaluator(
             // NuGet uses the first item when a package is included twice, so a later one matters only when the earlier ones may not apply
             if (!possibleItems.Any(x => x.IsCertain))
             {
-                items[includedName] = [.. possibleItems, packageItem];
+                items[includedName] = [.. possibleItems, packageItem with { Declaration = GetDeclaration(includedName) }];
             }
         }
 
@@ -187,11 +188,12 @@ public sealed partial class ProjectEvaluator(
         {
             if (packageItem.Version is not null && items.TryGetValue(updatedName, out var possibleItems))
             {
+                var updatedItem = packageItem with { Declaration = GetDeclaration(updatedName) };
                 if (!item.IsCertain)
                 {
-                    if (packageItem.HasVersionOverride || possibleItems.Any(x => !x.HasVersionOverride))
+                    if (updatedItem.HasVersionOverride || possibleItems.Any(x => !x.HasVersionOverride))
                     {
-                        items[updatedName] = [.. possibleItems, packageItem];
+                        items[updatedName] = [.. possibleItems, updatedItem];
                     }
 
                     continue;
@@ -199,9 +201,9 @@ public sealed partial class ProjectEvaluator(
 
                 items[updatedName] =
                 [
-                    .. possibleItems.Select(x => x.HasVersionOverride && !packageItem.HasVersionOverride
+                    .. possibleItems.Select(x => x.HasVersionOverride && !updatedItem.HasVersionOverride
                         ? x
-                        : packageItem with { IsCertain = x.IsCertain }),
+                        : updatedItem with { IsCertain = x.IsCertain }),
                 ];
             }
         }
@@ -210,6 +212,10 @@ public sealed partial class ProjectEvaluator(
         {
             items.Remove(removedName);
         }
+
+        PackageDeclaration? GetDeclaration(
+            string packageName
+        ) => declarations.FirstOrDefault(x => string.Equals(x.PackageName, packageName, StringComparison.OrdinalIgnoreCase));
     }
 
     private PackageVersion? ParseVersion(string? value, string filePath)
@@ -688,9 +694,9 @@ public sealed partial class ProjectEvaluator(
 
         foreach (var elementName in new[] { "PackageReference", "GlobalPackageReference", "PackageVersion" })
         {
-            foreach (var (element, packageName, declarationIndex) in document.GetPackageDeclarations(elementName))
+            foreach (var declarations in document.GetPackageDeclarations(elementName).GroupBy(x => x.Element))
             {
-                _declarations[element] = new PackageDeclaration(filePath, packageName, declarationIndex);
+                _declarations[declarations.Key] = [.. declarations.Select(x => new PackageDeclaration(filePath, x.PackageName, x.DeclarationIndex))];
             }
         }
 
