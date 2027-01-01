@@ -97,8 +97,8 @@
       },
       "Corvus.Json.JsonReference": {
         "type": "Transitive",
-        "resolved": "5.8.19",
-        "contentHash": "vC/FtLYNujMYUExwSGsS/UucO0H3HOZw4IzgtRPjfwXMfZB+9h0BscYdN5ZzVJDoSYloVYR4ECMpJk6GALF86w==",
+        "resolved": "5.8.20",
+        "contentHash": "fBBqHT1Xm/gVeRpkve7eADv6b2X4Uq9yM/1JXiwHXxl0ZHcihYQ81LhmAs6TvEYC2ebCoOvBSNojWs/J4nIAlw==",
         "dependencies": {
           "Corvus.HighPerformance": "1.0.4"
         }
@@ -548,8 +548,8 @@
         "type": "Project",
         "dependencies": {
           "Aviationexam.DependencyUpdater.Interfaces": "[1.0.0, )",
-          "Corvus.Json.ExtendedTypes": "[5.8.19, )",
-          "Corvus.Json.SourceGenerator": "[5.8.19, )",
+          "Corvus.Json.ExtendedTypes": "[5.8.20, )",
+          "Corvus.Json.SourceGenerator": "[5.8.20, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
           "Yaml2JsonNode": "[3.1.0, )",
           "YamlDotNet": "[18.1.2, )"
@@ -646,11 +646,11 @@
       },
       "Corvus.Json.ExtendedTypes": {
         "type": "CentralTransitive",
-        "requested": "[5.8.19, )",
-        "resolved": "5.8.19",
-        "contentHash": "lgE++OYwm5eYCTr+Gjilg4tp8u7OAJPzLsaKIbk+r8vRfKw5d9wLucBoA0M/nv/fei4+X8focG7aWUUO1j1Edg==",
+        "requested": "[5.8.20, )",
+        "resolved": "5.8.20",
+        "contentHash": "XaS0++692tPAkeln7SAb8K9xR/7El3pqJzVd8a+Rts6FtjxhfYBGXmIVmf2+gbDYxsN5xtcRw9apm8q5BDjP3Q==",
         "dependencies": {
-          "Corvus.Json.JsonReference": "5.8.19",
+          "Corvus.Json.JsonReference": "5.8.20",
           "Corvus.Regex.Ecma262": "1.0.15",
           "Corvus.UriTemplates": "2.3.2",
           "NodaTime": "3.3.1"
@@ -658,9 +658,9 @@
       },
       "Corvus.Json.SourceGenerator": {
         "type": "CentralTransitive",
-        "requested": "[5.8.19, )",
-        "resolved": "5.8.19",
-        "contentHash": "YMXS8UNY0PtGcU6RgG3XiNMtEfqYFDfwdpfgGIaU50X7R15iiDys4BNAsnR41LmcC87h/lI3bE3ZWhvAetAgrQ=="
+        "requested": "[5.8.20, )",
+        "resolved": "5.8.20",
+        "contentHash": "qFRWnSb4R9EA5IJsDPzTkK01BdFkVVC3q/62hHkOOprUHiwIGy/dpnKrVMi0CLKpRXunNkoIzwrFCLE1gT90fQ=="
       },
       "Corvus.UriTemplates": {
         "type": "CentralTransitive",
