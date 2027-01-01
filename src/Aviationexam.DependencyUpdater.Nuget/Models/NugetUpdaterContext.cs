@@ -8,5 +8,5 @@ public sealed record NugetUpdaterContext(
     IReadOnlyCollection<NugetDependency> Dependencies
 )
 {
-    public IReadOnlyCollection<EvaluatedProject> Projects { get; init; } = [];
+    public ProjectGraph ProjectGraph { get; init; } = ProjectGraph.Empty;
 }

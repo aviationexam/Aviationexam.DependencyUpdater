@@ -65,7 +65,7 @@ public sealed class TargetFrameworksResolver
         .Select(x => GetNearestDependencySets(x.Value, targetFrameworks))
         .FirstOrDefault() ?? [];
 
-    private static NuGetFramework Parse(string targetFramework)
+    internal static NuGetFramework Parse(string targetFramework)
     {
         var framework = NuGetFramework.Parse(targetFramework, DefaultFrameworkNameProvider.Instance);
 
